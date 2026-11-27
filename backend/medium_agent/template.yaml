@@ -1,0 +1,169 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Medium agent - daily GenAI topic suggestions, Opus-drafted articles, review loop, Medium + LinkedIn publishing.
+
+Parameters:
+  AllowedOrigin:
+    Type: String
+    Default: http://localhost:8080
+    Description: Origin of the site that calls the API (CORS). Use your site's https origin in production.
+  ScheduleExpression:
+    Type: String
+    Default: cron(0 11 * * ? *)
+    Description: When to generate the daily topic list (UTC).
+  AuthorName:
+    Type: String
+    Default: the author
+  AuthorProfile:
+    Type: String
+    Default: a senior GenAI engineer and architect who writes for practitioners and technical leaders
+  DefaultProfile:
+    Type: String
+    Default: economy
+    AllowedValues: [economy, standard, premium]
+  TopicProfile:
+    Type: String
+    Default: economy
+    AllowedValues: [economy, standard, premium]
+  DraftBudgetUsd:
+    Type: String
+    Default: '0.08'
+    Description: Default spend limit per draft in USD (initial draft + revisions + LinkedIn copy + images).
+  BudgetCeilingUsd:
+    Type: String
+    Default: '0.50'
+    Description: Largest budget_usd any single request may set.
+  NewsFeeds:
+    Type: String
+    Default: ''
+    Description: Optional comma-separated extra RSS/Atom URLs, added to those in feeds.opml.
+  OpmlCategories:
+    Type: String
+    Default: Machine Learning,Tech News,Startup,Engineering blogs,Products & Ideas
+    Description: OPML folders to read. Folders other than Machine Learning are keyword-filtered for AI relevance.
+  LinkedinVersion:
+    Type: String
+    Default: '202610'
+  PublicBaseUrl:
+    Type: String
+    Default: ''
+    AllowedPattern: '^(https?://[^/\s]+)?$'
+    Description: Optional public origin for page, canonical and image URLs (for example a custom domain in front of the Function URL). Blank derives it from the request.
+
+Globals:
+  Function:
+    Runtime: python3.13
+    Architectures: [arm64]
+    CodeUri: src/
+    Environment:
+      Variables:
+        BUCKET: !Ref Bucket
+        SECRET_ARN: !Ref Credentials
+        DEFAULT_PROFILE: !Ref DefaultProfile
+        TOPIC_PROFILE: !Ref TopicProfile
+        DRAFT_BUDGET_USD: !Ref DraftBudgetUsd
+        BUDGET_CEILING_USD: !Ref BudgetCeilingUsd
+        NEWS_FEEDS: !Ref NewsFeeds
+        OPML_CATEGORIES: !Ref OpmlCategories
+        LINKEDIN_VERSION: !Ref LinkedinVersion
+        PUBLIC_BASE_URL: !Ref PublicBaseUrl
+        AUTHOR_NAME: !Ref AuthorName
+        AUTHOR_PROFILE: !Ref AuthorProfile
+        IMAGE_REGION: !Ref AWS::Region
+
+Resources:
+  Bucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  # One JSON secret: api_key (generated), plus medium_token, linkedin_access_token, linkedin_person_urn added later.
+  Credentials:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Medium agent API key and publishing credentials
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: api_key
+        PasswordLength: 48
+        ExcludePunctuation: true
+
+  WorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: medium_agent.handlers.worker.handler
+      Timeout: 900
+      MemorySize: 1024
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0   # failures are recorded in draft state; a retry would re-bill Opus
+      Policies:
+        - S3CrudPolicy: {BucketName: !Ref Bucket}
+        - AWSSecretsManagerGetSecretValuePolicy: {SecretArn: !Ref Credentials}
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+              Resource:
+                - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/anthropic.claude-haiku-5-5
+                - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/anthropic.claude-sonnet-5-5
+                - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/anthropic.claude-opus-5-5
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.anthropic.claude-haiku-5-5
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.anthropic.claude-sonnet-5-5
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.anthropic.claude-opus-5-5
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/stability.stable-image-core-v1:1
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/stability.stable-image-ultra-v1:1
+      Events:
+        DailyTopics:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: !Ref ScheduleExpression
+            Input: '{"action": "daily_topics"}'
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: medium_agent.handlers.api.handler
+      Timeout: 180
+      MemorySize: 512
+      Environment:
+        Variables:
+          WORKER_FUNCTION: !Ref WorkerFunction
+      FunctionUrlConfig:
+        AuthType: NONE   # authenticated in code via the x-api-key header
+        Cors:
+          AllowOrigins: [!Ref AllowedOrigin]
+          AllowMethods: [GET, POST]
+          AllowHeaders: [content-type, x-api-key]
+          MaxAge: 600
+      Policies:
+        - S3CrudPolicy: {BucketName: !Ref Bucket}
+        - AWSSecretsManagerGetSecretValuePolicy: {SecretArn: !Ref Credentials}
+        - LambdaInvokePolicy: {FunctionName: !Ref WorkerFunction}
+        - Version: '2012-10-17'
+          Statement:   # LinkedIn commentary is drafted synchronously
+            - Effect: Allow
+              Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+              Resource:
+                - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/anthropic.claude-haiku-5-5
+                - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/anthropic.claude-sonnet-5-5
+                - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/anthropic.claude-opus-5-5
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.anthropic.claude-haiku-5-5
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.anthropic.claude-sonnet-5-5
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/global.anthropic.claude-opus-5-5
+
+Outputs:
+  ApiUrl:
+    Value: !GetAtt ApiFunctionUrl.FunctionUrl
+  BucketName:
+    Value: !Ref Bucket
+  SecretArn:
+    Value: !Ref Credentials
