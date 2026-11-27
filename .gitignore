@@ -46,3 +46,6 @@ app.*.map.json
 
 # Backend secrets
 backend/**/.env
+
+# Agent pipeline scratch (plans, design reviews, run reports)
+.agents/
