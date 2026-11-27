@@ -68,6 +68,7 @@ Authenticated routes need the `x-api-key` header.
 | `GET /publications/{slug}/channels/{channel}/guide` | steps for a channel (Medium import) |
 | `POST /publications/{slug}/channels/{channel}/record` | `{url, custom_domain?}` record where it was published |
 | `POST /publications/{slug}/channels/{channel}/share` | `{commentary?, link_channel?}` post to a channel (LinkedIn) |
+| `POST /publications/{slug}/channels/linkedin/reconcile` | `{posted: true, post_urn?}` or `{posted: false}`: settle a share whose outcome is `unknown` |
 | `POST /drafts/{id}/medium/publish` | legacy: `{publish_status: draft\|public\|unlisted}` |
 | `POST /drafts/{id}/medium/record` | legacy: `{url}` after you publish manually |
 | `POST /drafts/{id}/linkedin/preview` | `{feedback?}` -> drafted post copy (repeatable, counts toward budget) |
@@ -92,18 +93,24 @@ status is `published`, and never expose draft ids, storage keys, LinkedIn post i
 ## Channels
 
 A channel is one `register(Channel(...))` call in `src/medium_agent/channels.py`. Fields: `name`, `label`,
-`position` (display order), `linkable` (may be the link target of a LinkedIn share), `public`, and four optional
-hooks: `validate_url(url, body)`, `guide(pub, site_url)`, `share(pub, site_url, body, state)` and
-`legacy_sync(draft_state, record)`. Hooks are callables or `"module:attr"` strings resolved on first use. The
-generic routes (`.../channels/{channel}/guide|record|share`) look the hooks up, so a new channel needs no new
+`position` (display order), `linkable` (may be the link target of a LinkedIn share), `public`, and five optional
+hooks: `validate_url(url, body)`, `guide(pub, site_url)`, `share(pub, site_url, body, state)`,
+`reconcile(pub, body)` and `legacy_sync(draft_state, record)`. Hooks are callables or `"module:attr"` strings
+resolved on first use. The generic routes (`.../channels/{channel}/guide|record|share|reconcile`) look the hooks up, so a new channel needs no new
 route. Built in: `site` (0), `medium` (10), `linkedin` (20).
 
 ## Publishing to the site
 
 1. Approve a draft (`POST /drafts/{id}/approve`).
 2. `POST /drafts/{id}/publish`. The response holds the owner view with the slug and the site URL.
-3. Open `{base}/p/{slug}`. Set `PublicBaseUrl` (`PUBLIC_BASE_URL` in `.env`) to a stable domain before you share
-   links widely: the Lambda Function URL host is not a permanent canonical address.
+3. Open `{base}/p/{slug}`. **In production set `PublicBaseUrl` (`PUBLIC_BASE_URL` in `.env`) to your custom
+   domain or CDN.** Without it the base URL is the Function URL host (`requestContext.domainName`, set by AWS;
+   the client's `Host` header is never used on Lambda), which is not a permanent canonical address.
+   For public traffic put CloudFront (or another cache) in front of the Function URL: every uncached request
+   runs the Lambda and reads S3. `ApiReservedConcurrency` (`API_RESERVED_CONCURRENCY`) optionally caps concurrent
+   executions; leave it blank if your account cannot reserve concurrency.
+   Page images are limited by CSP to the page origin and the base URL origin, so an external image URL pasted
+   into the article body will not display on the site page.
 
 ## Medium import flow
 
@@ -136,10 +143,14 @@ open http://127.0.0.1:8787/p/{slug}
 
 ## Known limits
 
-- LinkedIn double-post: the share writes a `sharing_at` marker, refuses a second share for 60 seconds, and clears the
-  marker on failure. S3 read-then-write is not atomic, so two truly simultaneous shares could both pass. For a
-  single owner this risk is accepted. After a successful post the record is saved with one retry; if that also
-  fails, the draft-level `post_urn` guard still blocks a second post.
+- LinkedIn double-post: before sending, the share writes a durable `unknown` channel record that blocks every
+  further share. It is cleared only when the post definitely did not happen (no token, LinkedIn rejected it, the
+  host was unreachable). A timeout, connection reset or 5xx leaves it in place and the API answers 502 telling you
+  to check LinkedIn and call `.../channels/linkedin/reconcile` (`{posted: true, post_urn?}` or `{posted: false}`).
+  After a successful post the record is saved with one retry; if that fails the `unknown` record stays and the
+  error carries the post id. If LinkedIn returns no post id the channel is `published` with no link and the draft
+  gets `linkedin_posted: true`. S3 read-then-write is not atomic, so two truly simultaneous shares could both
+  pass. For a single owner this risk is accepted.
 - Slug and image routes are public by design. Only publications whose `site` channel is `published` are served.
 
 ## Medium caveat
@@ -154,7 +165,8 @@ Sharing to LinkedIn links the site by default; linking Medium needs its URL reco
 
 1. `cp .env.example .env` and fill it in (`.env` is git-ignored; a ready-made copy already exists).
 2. `python scripts/estimate_cost.py` to review projected costs.
-3. `scripts/deploy.sh` builds, deploys with the `.env` settings, stores `MEDIUM_TOKEN` if set, and prints the API URL.
+3. `scripts/deploy.sh` lints `template.yaml` with cfn-lint when installed (`pip install -r requirements-dev.txt`;
+   it only warns when missing), builds, deploys with the `.env` settings, stores `MEDIUM_TOKEN` if set, and prints the API URL.
 4. `python scripts/push_secrets.py --print-key` shows the generated API key to send as `x-api-key`.
 5. LinkedIn: set `LINKEDIN_CLIENT_ID` / `LINKEDIN_CLIENT_SECRET`, then `python scripts/linkedin_auth.py`.
    Tokens last about 60 days; re-run when sharing returns 401.

@@ -4,6 +4,7 @@ import base64
 import json
 import re
 import traceback
+from urllib.parse import urlsplit
 
 from botocore.exceptions import ClientError
 
@@ -15,8 +16,7 @@ _LIST = re.compile(r"/public/publications")
 _DETAIL = re.compile(r"/public/publications/([^/]*)")
 _PAGE = re.compile(r"/p/([^/]*)")
 _IMAGE = re.compile(r"/p/([^/]*)/images/([^/]*)")
-CSP = ("default-src 'none'; img-src https: http:; style-src 'unsafe-inline'; base-uri 'none'; "
-       "form-action 'none'; frame-ancestors 'none'")
+LOCAL_HOSTS = ("localhost", "127.0.0.1")
 
 
 class _NotFound(Exception):
@@ -29,15 +29,31 @@ def not_found() -> dict:
             "body": json.dumps({"error": "Not found"})}
 
 
+def csp(base: str) -> str:
+    """Page CSP. Images may come from the page's own origin and the base URL's origin only."""
+    p = urlsplit(base)
+    origin = f" {p.scheme}://{p.netloc}" if p.scheme in ("http", "https") and p.netloc else ""
+    return (f"default-src 'none'; img-src 'self'{origin}; style-src 'unsafe-inline'; base-uri 'none'; "
+            "form-action 'none'; frame-ancestors 'none'")
+
+
 def base_url(event: dict) -> str:
-    """PUBLIC_BASE_URL if set, else the request host (validated). Raises ApiError(500) when neither is usable."""
+    """PUBLIC_BASE_URL if set. Otherwise, on Lambda, requestContext.domainName (set by the service, never the
+    client's Host header). Only the local dev server (no domainName, LOCAL_DATA_DIR set) may use the Host
+    header, and only for localhost. Raises ApiError(500) when none is usable."""
     if config.PUBLIC_BASE_URL:
         return config.PUBLIC_BASE_URL
-    host = (event.get("requestContext") or {}).get("domainName") or (event.get("headers") or {}).get("host") or ""
-    if not isinstance(host, str) or not _HOST_RE.fullmatch(host):
-        raise ApiError(500, "Cannot determine public base URL.")
-    name = host.split(":")[0]
-    return f"{'http' if name in ('localhost', '127.0.0.1') else 'https'}://{host}"
+    domain = (event.get("requestContext") or {}).get("domainName")
+    if domain:
+        if not isinstance(domain, str) or not _HOST_RE.fullmatch(domain):
+            raise ApiError(500, "Cannot determine public base URL.")
+        return f"https://{domain}"
+    if config.LOCAL_DATA_DIR:
+        host = (event.get("headers") or {}).get("host") or ""
+        if isinstance(host, str) and _HOST_RE.fullmatch(host) and host.split(":")[0] in LOCAL_HOSTS:
+            return f"http://{host}"
+        return config.LOCAL_BASE_URL
+    raise ApiError(500, "Cannot determine public base URL.")
 
 
 def get_published(slug: str):
@@ -83,8 +99,10 @@ def _route(path: str, event: dict):
         pub = _need(get_published(m.group(1)))
         if not publications.IMAGE_ID_RE.fullmatch(m.group(2)):
             raise _NotFound()
-        img = next((i for i in pub["images"] if i["id"] == m.group(2)), None)
-        if not img:
+        imgs = pub.get("images")
+        img = next((i for i in imgs if isinstance(i, dict) and i.get("id") == m.group(2)), None) \
+            if isinstance(imgs, list) else None
+        if not img or not img.get("key") or not img.get("content_type"):
             raise _NotFound()
         try:
             data = store.get_bytes(img["key"])
@@ -96,9 +114,10 @@ def _route(path: str, event: dict):
     m = _PAGE.fullmatch(path)
     if m:
         pub = _need(get_published(m.group(1)))
-        html = site.render_article_html(pub, base_url(event))
+        base = base_url(event)
+        html = site.render_article_html(pub, base)
         return ({"Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300",
-                 "Content-Security-Policy": CSP, "Referrer-Policy": "strict-origin-when-cross-origin",
+                 "Content-Security-Policy": csp(base), "Referrer-Policy": "strict-origin-when-cross-origin",
                  "X-Content-Type-Options": "nosniff"}, html, False)
     raise _NotFound()
 

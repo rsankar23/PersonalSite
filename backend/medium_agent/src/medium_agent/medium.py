@@ -34,7 +34,9 @@ def _pinned(pub: dict, site_url: str) -> dict:
     """Content of a publication, in the shape of drafting.render_markdown (pinned, absolute image URLs)."""
     meta = {"title": pub["title"], "subtitle": pub["subtitle"], "tags": pub["tags"], "images": [
         {"id": i["name"], "caption": i["caption"], "key": i["key"]} for i in pub["images"]]}
-    return {"meta": meta, "markdown": publications.public_markdown(pub, publications.base_of(pub, site_url))}
+    # Same as the site page: the hero shown once, on top, never repeated in the body.
+    return {"meta": meta, "markdown": publications.public_markdown(pub, publications.base_of(pub, site_url),
+                                                                   hero_first=True)}
 
 
 def validate_url(url: str, body: dict) -> str:

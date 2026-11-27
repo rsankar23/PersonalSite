@@ -10,6 +10,12 @@ export AWS_REGION="${AWS_REGION:-us-west-2}"
 
 command -v sam >/dev/null || { echo "AWS SAM CLI not found: https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html" >&2; exit 1; }
 
+if command -v cfn-lint >/dev/null; then
+  cfn-lint template.yaml
+else
+  echo "warning: cfn-lint not installed; skipping template lint (pip install -r requirements-dev.txt)" >&2
+fi
+
 python3 scripts/estimate_cost.py
 echo
 
@@ -32,6 +38,7 @@ sam deploy \
     "NewsFeeds=${NEWS_FEEDS:-}" \
     "OpmlCategories=${OPML_CATEGORIES:-Machine Learning,Tech News,Startup,Engineering blogs,Products & Ideas}" \
     "LinkedinVersion=${LINKEDIN_VERSION:-202610}" \
-    "PublicBaseUrl=${PUBLIC_BASE_URL:-}"
+    "PublicBaseUrl=${PUBLIC_BASE_URL:-}" \
+    "ApiReservedConcurrency=${API_RESERVED_CONCURRENCY:-}"
 
 python3 scripts/push_secrets.py

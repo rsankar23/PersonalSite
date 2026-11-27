@@ -78,21 +78,32 @@ def _entry(pub: dict) -> dict:
             "hero_alt": hero["alt"] if hero else "", "channels": pub["channels"]}
 
 
+def _valid_entry(e) -> bool:
+    return (isinstance(e, dict) and valid_slug(e.get("slug")) and isinstance(e.get("title"), str)
+            and isinstance(e.get("subtitle"), str) and isinstance(e.get("tags"), list)
+            and isinstance(e.get("published_at"), str) and isinstance(e.get("channels"), dict))
+
+
 def _read_index() -> list:
-    """The only reader of the index. Missing, unparseable or non-list: rebuild from record keys and write back."""
+    """The only reader of the index. Missing, unparseable, non-list or holding a malformed entry:
+    rebuild from record keys and write back."""
     try:
         idx = store.get_json(INDEX_KEY)
     except ValueError:
         idx = None
-    if isinstance(idx, list):
-        return [e for e in idx if isinstance(e, dict) and valid_slug(e.get("slug"))]
-    print("publications index missing or unreadable; rebuilding")
+    if isinstance(idx, list) and all(_valid_entry(e) for e in idx):
+        return idx
+    print("publications index missing, unreadable or malformed; rebuilding")
     found = []
     for k in store.list_keys("publications/"):
         m = _RECORD_KEY_RE.fullmatch(k)
         pub = load(m.group(1)) if m else None
-        if pub:
-            found.append(_entry(pub))
+        try:
+            entry = _entry(pub) if pub else None
+        except (KeyError, TypeError):
+            entry = None
+        if _valid_entry(entry):
+            found.append(entry)
     found.sort(key=lambda e: e["published_at"], reverse=True)
     store.put_json(INDEX_KEY, found)
     return found
@@ -160,19 +171,30 @@ def _repair_pointer(state: dict, pub: dict) -> None:
         drafting.save_state(cur)
 
 
-def publish(state: dict):
-    """Publish an approved draft to the site channel. Returns (publication, created). Idempotent."""
+def find_for_draft(state: dict):
+    """The publication already made for this draft, or None. Tries the draft's pointer, then the index by
+    draft_id; a record must name this draft to be accepted, and a lost pointer is repaired."""
     ptr = state.get("publication")
     if isinstance(ptr, dict):
         pub = load(ptr.get("slug"))
-        if pub:
-            return pub, False
+        if pub and pub.get("draft_id") == state["id"]:
+            return pub
     entry = next((e for e in _read_index() if e.get("draft_id") == state["id"]), None)
-    if entry:
-        pub = load(entry["slug"])
-        if pub:
+    pub = load(entry["slug"]) if entry else None
+    if pub and pub.get("draft_id") == state["id"]:
+        try:
             _repair_pointer(state, pub)
-            return pub, False
+        except Exception as e:   # the record is authoritative; the pointer is only a shortcut
+            print(f"could not repair publication pointer for draft {state['id']}: {type(e).__name__}")
+        return pub
+    return None
+
+
+def publish(state: dict):
+    """Publish an approved draft to the site channel. Returns (publication, created). Idempotent."""
+    pub = find_for_draft(state)
+    if pub:
+        return pub, False
     version = state.get("approved_version")
     if state.get("status") not in ELIGIBLE or isinstance(version, bool) or not isinstance(version, int):
         raise ApiError(409, f"Draft must be approved before publishing (status: {state.get('status')}).")
@@ -238,8 +260,8 @@ def publish(state: dict):
         chan["medium"] = {"status": "published" if ps in (None, "public") else "draft", "url": m["url"],
                           "publish_status": ps or "public", "mode": m.get("mode", "manual")}
     l = state.get("linkedin") if isinstance(state.get("linkedin"), dict) else {}
-    if l.get("post_urn"):
-        chan["linkedin"] = {"status": "published", "url": l.get("url"), "post_urn": l["post_urn"],
+    if l.get("post_urn") or state.get("linkedin_posted"):
+        chan["linkedin"] = {"status": "published", "url": l.get("url"), "post_urn": l.get("post_urn"),
                             "shared_at": l.get("shared_at")}
     pub = {"slug": slug, "draft_id": state["id"], "version": version, "title": title, "subtitle": subtitle,
            "seo_description": seo, "tags": tags, "published_at": _now(), "markdown": body.strip() + "\n",
@@ -254,16 +276,25 @@ def _clean_text(v: str) -> str:
     return re.sub(r"[\[\]()*\n\r]", " ", v or "")
 
 
-def public_markdown(pub: dict, base_url: str, drop_hero: bool = False) -> str:
+def public_markdown(pub: dict, base_url: str, drop_hero: bool = False, hero_first: bool = False) -> str:
+    """The body with absolute image URLs, safe for any renderer (raw HTML and non-http(s) links removed).
+    drop_hero omits the hero from the body (the site page shows it in its header); hero_first also puts it on top."""
     imgs = {i["name"]: i for i in pub.get("images", [])}
+
+    def block(i):
+        cap = f"\n*{_clean_text(i['caption'])}*" if i.get("caption") else ""
+        return f"\n\n![{_clean_text(i['alt'])}]({base_url}/p/{pub['slug']}/images/{i['id']}){cap}\n\n"
 
     def sub(m):
         i = imgs.get(m.group(1))
-        if not i or (drop_hero and i.get("hero")):
+        if not i or ((drop_hero or hero_first) and i.get("hero")):
             return "\n\n"
-        cap = f"\n*{_clean_text(i['caption'])}*" if i.get("caption") else ""
-        return f"\n\n![{_clean_text(i['alt'])}]({base_url}/p/{pub['slug']}/images/{i['id']}){cap}\n\n"
-    return drafting.PLACEHOLDER_RE.sub(sub, pub["markdown"]).strip() + "\n"
+        return block(i)
+    body = drafting.PLACEHOLDER_RE.sub(sub, pub["markdown"])
+    hero = _hero(pub) if hero_first else None
+    if hero:
+        body = block(hero) + body
+    return sanitize.clean_markdown(body).strip() + "\n"
 
 
 def body_html(md_text: str) -> str:
@@ -284,13 +315,13 @@ def _channel_records(raw: dict, url: str, public_only: bool) -> dict:
 def _public_channels(raw: dict, url: str) -> dict:
     out = {}
     for name, (rec, _) in _channel_records(raw, url, True).items():
-        status = rec.get("status") if isinstance(rec.get("status"), str) else "pending"
+        status = rec.get("status") if rec.get("status") in ("pending", "draft", "published") else "pending"
         link = url if name == "site" else (rec.get("url") if status == "published" else None)
         out[name] = {"status": status, "url": link}
     return out
 
 
-def _hero_view(pub: dict, base_url: str, caption: bool):
+def hero_view(pub: dict, base_url: str, caption: bool):
     hero = _hero(pub)
     if not hero:
         return None
@@ -305,15 +336,16 @@ def list_item(src: dict, base_url: str) -> dict:
     e = _entry(src) if "images" in src else src
     url = f"{base_url}/p/{e['slug']}"
     hero = ({"url": f"{url}/images/{e['hero_id']}", "alt": e.get("hero_alt", "")} if e.get("hero_id") else None)
-    return {"slug": e["slug"], "title": e["title"], "subtitle": e["subtitle"], "published_at": e["published_at"],
-            "tags": e["tags"], "url": url, "hero": hero, "channels": _public_channels(e.get("channels") or {}, url)}
+    return {"slug": e["slug"], "title": e.get("title", ""), "subtitle": e.get("subtitle", ""),
+            "published_at": e.get("published_at"), "tags": e.get("tags", []), "url": url, "hero": hero,
+            "channels": _public_channels(e.get("channels") or {}, url)}
 
 
 def detail(pub: dict, base_url: str) -> dict:
     out = list_item(pub, base_url)
     out["seo_description"] = pub["seo_description"]
     out["markdown"] = public_markdown(pub, base_url, drop_hero=_hero(pub) is not None)
-    out["hero"] = _hero_view(pub, base_url, True)
+    out["hero"] = hero_view(pub, base_url, True)
     out["images"] = [{"id": i["id"], "url": f"{base_url}/p/{pub['slug']}/images/{i['id']}", "alt": i["alt"],
                       "caption": i["caption"]} for i in pub.get("images", [])]
     return out

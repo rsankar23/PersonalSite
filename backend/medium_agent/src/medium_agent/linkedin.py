@@ -1,11 +1,18 @@
 """LinkedIn: draft commentary with the model, then publish an article share via the Posts API."""
 import re
+import socket
+import urllib.error
 from datetime import datetime, timezone
 
 from . import channels, config, drafting, llm, net, pricing, publications, secrets, store
 from .errors import ApiError
 
 API = "https://api.linkedin.com/rest"
+_URN_RE = re.compile(r"^urn:li:[A-Za-z]+:[A-Za-z0-9_-]{1,64}$")
+
+
+class UncertainOutcome(ApiError):
+    """The post request may have reached LinkedIn (timeout, reset, no response): the post may or may not exist."""
 
 # Characters reserved by LinkedIn's "little text" format must be backslash-escaped, except for
 # hashtags (a '#' directly followed by a word character).
@@ -81,17 +88,26 @@ def share(state: dict, commentary: str, article_url: str, article: dict = None) 
     if article["thumbnail_key"]:
         try:
             content["article"]["thumbnail"] = _upload_thumbnail(token, owner, store.get_bytes(article["thumbnail_key"]))
-        except ApiError as e:
-            print(f"thumbnail skipped: {e.message}")  # post still goes out with LinkedIn's own scrape
+        except (ApiError, OSError) as e:   # OSError covers timeouts and URLError
+            print(f"thumbnail skipped: {e.message if isinstance(e, ApiError) else type(e).__name__}")  # LinkedIn then scrapes the page itself
 
     body = {
         "author": owner, "commentary": escape(commentary), "visibility": "PUBLIC",
         "distribution": {"feedDistribution": "MAIN_FEED", "targetEntities": [], "thirdPartyDistributionChannels": []},
         "content": content, "lifecycleState": "PUBLISHED", "isReshareDisabledByAuthor": False,
     }
-    status, headers, res = net.request("POST", f"{API}/posts", headers=_headers(token), json_body=body)
+    try:
+        status, headers, res = net.request("POST", f"{API}/posts", headers=_headers(token), json_body=body)
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, (socket.gaierror, ConnectionRefusedError)):   # never reached LinkedIn
+            raise ApiError(502, "Could not reach LinkedIn; nothing was posted. Try again.")
+        raise UncertainOutcome(502, f"No response from LinkedIn ({type(e.reason).__name__}).")
+    except Exception as e:   # timeout, reset, truncated response: the request may have been processed
+        raise UncertainOutcome(502, f"No response from LinkedIn ({type(e).__name__}).")
     if status == 401:
         raise ApiError(401, "LinkedIn token expired (they last about 60 days). Re-run scripts/linkedin_auth.py.")
+    if status >= 500:   # a gateway error can follow a processed request
+        raise UncertainOutcome(502, f"LinkedIn answered {status}.")
     if status != 201:
         raise ApiError(502, f"LinkedIn post failed ({status}): {res}")
     urn = next((v for k, v in headers.items() if k.lower() == "x-restli-id"), None)
@@ -103,28 +119,35 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _in_progress(rec: dict) -> bool:
-    try:
-        started = datetime.fromisoformat(rec["sharing_at"])
-    except (KeyError, TypeError, ValueError):
-        return False
-    return rec.get("status") == "pending" and (datetime.now(timezone.utc) - started).total_seconds() < 60
+def _posted(state: dict) -> bool:
+    """The draft records a LinkedIn post (with or without a post id)."""
+    return bool((state.get("linkedin") or {}).get("post_urn") or state.get("linkedin_posted"))
+
+
+def _unknown_message(slug: str, prefix: str = "") -> str:
+    return (f"{prefix}A LinkedIn share for this article is in progress or its outcome is unknown. Check your LinkedIn "
+            f"feed, then reconcile with POST /publications/{slug}/channels/linkedin/reconcile "
+            '{"posted": true, "post_urn"?} or {"posted": false}. No further post is sent until you do.')
 
 
 def share_publication(pub: dict, site_url: str, body: dict, state: dict) -> dict:
     """Channel hook: share a publication to LinkedIn. `body` is already validated by the route layer.
-    Returns the new channel record (already saved). Never writes draft state."""
+    Returns the new channel record (already saved). Never writes draft state.
+
+    A durable `unknown` record is written before the post is sent and blocks every further post. It is cleared
+    only when the post definitely did not happen, and replaced by `published` once the post is recorded."""
     state = state or {}
     link = body.get("link_channel") or "site"
     target = channels.get(link)
     if not target or not target.linkable:
         names = ", ".join(c.name for c in channels.all_channels() if c.linkable)
         raise ApiError(400, f"link_channel must be one of: {names}.")
+    slug = pub["slug"]
     current = pub["channels"].get("linkedin") or {}
-    if current.get("status") == "published" or (state.get("linkedin") or {}).get("post_urn"):
+    if current.get("status") == "published" or _posted(state):
         raise ApiError(409, "Already shared to LinkedIn.")
-    if _in_progress(current):
-        raise ApiError(409, "A LinkedIn share is already in progress.")
+    if current.get("status") == "unknown":
+        raise ApiError(409, _unknown_message(slug))
     if link == "site":
         url = site_url
     else:
@@ -138,25 +161,59 @@ def share_publication(pub: dict, site_url: str, body: dict, state: dict) -> dict
     hero = next((i for i in pub["images"] if i.get("hero")), None)
     article = {"title": pub["title"], "description": pub["subtitle"] or pub["seo_description"],
                "thumbnail_key": hero["key"] if hero else None}
-    slug = pub["slug"]
-    publications.update_channel(slug, "linkedin", {"status": "pending", "url": None, "sharing_at": _now()})
+    attempted = {"status": "unknown", "url": None, "attempted_at": _now(), "link_channel": link, "commentary": text}
+    publications.update_channel(slug, "linkedin", attempted)
     try:
         result = share(state, text, url, article=article)
-    except BaseException:
+    except UncertainOutcome as e:   # keep the blocking record
+        print(f"LinkedIn share for {slug}: outcome unknown ({e.message})")
+        raise ApiError(502, _unknown_message(slug, f"{e.message} "))
+    except BaseException:           # rejected or failed before anything was posted: safe to retry
         try:
             publications.update_channel(slug, "linkedin", {"status": "pending", "url": None})
         except Exception as e:
-            print(f"could not clear LinkedIn sharing marker for {slug}: {type(e).__name__}")
+            print(f"could not clear LinkedIn blocking record for {slug}: {type(e).__name__}")
         raise
     record = {"status": "published", "url": result["url"], "post_urn": result["post_urn"], "link_channel": link,
               "commentary": text, "shared_at": _now()}
-    for attempt in (1, 2):   # the post exists now; record it, retrying once
+    if not result["post_urn"]:
+        record["note"] = "LinkedIn returned no post id; the post exists but has no link here. Check your LinkedIn feed."
+    for attempt in (1, 2):   # the post exists now; this is the one place that records it
         try:
             publications.update_channel(slug, "linkedin", record)
-            break
+            return record
         except Exception as e:
-            if attempt == 2:
-                print(f"LinkedIn post {record['post_urn']} for {slug} was created but not recorded: {type(e).__name__}")
+            print(f"LinkedIn post {record['post_urn']} for {slug} not recorded (attempt {attempt}): {type(e).__name__}")
+    try:   # still blocking, and carrying the post identity if this write works
+        publications.update_channel(slug, "linkedin", {**attempted, "post_urn": record["post_urn"], "post_url": record["url"]})
+    except Exception as e:
+        print(f"could not store the unknown-state receipt for {slug}: {type(e).__name__}")
+    raise ApiError(500, f"The LinkedIn post was created (post id: {record['post_urn'] or 'not returned'}) but could not "
+                        "be saved. Do not share again. Once storage works, reconcile with POST "
+                        f"/publications/{slug}/channels/linkedin/reconcile " + '{"posted": true, "post_urn": "<id>"}.')
+
+
+def reconcile(pub: dict, body: dict) -> dict:
+    """Channel hook: the owner states whether an `unknown` LinkedIn share exists. Returns the saved record."""
+    cur = pub["channels"].get("linkedin") or {}
+    if cur.get("status") != "unknown":
+        raise ApiError(409, "Nothing to reconcile: the LinkedIn share is not in an unknown state.")
+    posted = body.get("posted")
+    if not isinstance(posted, bool):
+        raise ApiError(400, "'posted' must be true or false.")
+    if not posted:
+        record = {"status": "pending", "url": None}
+    else:
+        urn = body.get("post_urn") or cur.get("post_urn")
+        if urn is not None and (not isinstance(urn, str) or not _URN_RE.fullmatch(urn)):
+            raise ApiError(400, "'post_urn' must look like urn:li:share:123.")
+        record = {"status": "published", "url": f"https://www.linkedin.com/feed/update/{urn}/" if urn else None,
+                  "post_urn": urn, "link_channel": cur.get("link_channel", "site"),
+                  "commentary": cur.get("commentary"), "shared_at": cur.get("attempted_at") or _now(),
+                  "reconciled_at": _now()}
+        if not urn:
+            record["note"] = "Recorded without a post id; the post has no link here."
+    publications.update_channel(pub["slug"], "linkedin", record)
     return record
 
 
@@ -166,5 +223,6 @@ def sync_draft(state: dict, rec: dict) -> None:
         return
     state["linkedin"] = {"commentary": rec.get("commentary"), "post_urn": rec.get("post_urn"),
                          "url": rec.get("url"), "shared_at": rec.get("shared_at")}
+    state["linkedin_posted"] = True   # keeps the draft-level guard even when LinkedIn returned no post id
     if state.get("status") in ("approved", "published_medium"):
         state["status"] = "shared_linkedin"

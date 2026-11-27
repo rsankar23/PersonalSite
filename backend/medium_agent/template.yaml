@@ -48,7 +48,15 @@ Parameters:
     Type: String
     Default: ''
     AllowedPattern: '^(https?://[^/\s]+)?$'
-    Description: Optional public origin for page, canonical and image URLs (for example a custom domain in front of the Function URL). Blank derives it from the request.
+    Description: Public origin for page, canonical and image URLs (your custom domain or CDN in front of the Function URL). Set it in production. Blank uses the Function URL host.
+  ApiReservedConcurrency:
+    Type: String
+    Default: ''
+    AllowedPattern: '^([0-9]+)?$'
+    Description: Optional cap on concurrent ApiFunction executions, to bound cost from anonymous traffic. Blank means no cap (new accounts often cannot reserve concurrency).
+
+Conditions:
+  HasApiReservedConcurrency: !Not [!Equals [!Ref ApiReservedConcurrency, '']]
 
 Globals:
   Function:
@@ -134,6 +142,7 @@ Resources:
       Handler: medium_agent.handlers.api.handler
       Timeout: 180
       MemorySize: 512
+      ReservedConcurrentExecutions: !If [HasApiReservedConcurrency, !Ref ApiReservedConcurrency, !Ref 'AWS::NoValue']
       Environment:
         Variables:
           WORKER_FUNCTION: !Ref WorkerFunction

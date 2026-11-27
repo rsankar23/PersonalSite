@@ -78,8 +78,16 @@ def _channel(name: str):
 
 def _pub_for(state: dict):
     """The draft's publication record, or None when it has none (legacy behaviour then applies)."""
-    ptr = state.get("publication")
-    return publications.load(ptr.get("slug")) if isinstance(ptr, dict) else None
+    return publications.find_for_draft(state)
+
+
+def _sync(pub: dict, channel: str, record: dict) -> None:
+    """Mirror a recorded share onto the draft. The publication record already holds the truth, so a failure here
+    must not turn a recorded post into an error."""
+    try:
+        publications.sync_draft(pub, channel, record)
+    except Exception as e:
+        print(f"could not mirror {channel} record onto draft {pub.get('draft_id')}: {type(e).__name__}")
 
 
 def _share_body(body: dict) -> dict:
@@ -229,12 +237,18 @@ def channel_share(q, body, slug, channel):
         raise ApiError(400, "This channel cannot be shared to.")
     clean = _share_body(body)
     state = drafting.get_state(pub["draft_id"]) or {}   # a deleted draft must not block sharing
-    record = fn(pub, publications.site_url(pub, _base_url()), clean, state)
-    try:
-        pub = publications.update_channel(slug, channel, record)
-    except Exception as e:
-        print(f"could not save {channel} record for {slug}: {type(e).__name__}")
-    publications.sync_draft(pub, channel, record)
+    record = fn(pub, publications.site_url(pub, _base_url()), clean, state)   # the hook saves the record
+    _sync(pub, channel, record)
+    return 200, {"slug": slug, "channel": channel, "record": record}
+
+
+def channel_reconcile(q, body, slug, channel):
+    pub, ch = _publication(slug), _channel(channel)
+    fn = channels.hook(ch, "reconcile")
+    if not fn:
+        raise ApiError(400, "This channel has nothing to reconcile.")
+    record = fn(pub, body)
+    _sync(pub, channel, record)
     return 200, {"slug": slug, "channel": channel, "record": record}
 
 
@@ -285,10 +299,10 @@ def linkedin_share(q, body, draft_id):
     pub = _pub_for(state)
     if pub:   # the site is the default link target; nothing needs to be on Medium first
         rec = linkedin.share_publication(pub, publications.site_url(pub, _base_url()), _share_body(body), state)
-        publications.sync_draft(publications.load(pub["slug"]) or pub, "linkedin", rec)
+        _sync(pub, "linkedin", rec)
         return 200, {"commentary": rec["commentary"], "post_urn": rec["post_urn"], "url": rec["url"],
                      "shared_at": rec["shared_at"]}
-    if (state.get("linkedin") or {}).get("post_urn"):
+    if linkedin._posted(state):
         raise ApiError(409, "Already shared to LinkedIn.")
     medium_url = (state.get("medium") or {}).get("url")
     if not medium_url or (state["medium"].get("publish_status") == "draft"):
@@ -299,6 +313,7 @@ def linkedin_share(q, body, draft_id):
         raise ApiError(400, "No commentary. Call linkedin/preview first or pass 'commentary'.")
     result = linkedin.share(state, text, medium_url)
     state["linkedin"] = {"commentary": text, **result, "shared_at": _now()}
+    state["linkedin_posted"] = True
     state["status"] = "shared_linkedin"
     drafting.save_state(state)
     return 200, state["linkedin"]
@@ -322,6 +337,7 @@ ROUTES = [
     ("GET", r"/publications/([^/]+)/channels/([^/]+)/guide", channel_guide),
     ("POST", r"/publications/([^/]+)/channels/([^/]+)/record", channel_record),
     ("POST", r"/publications/([^/]+)/channels/([^/]+)/share", channel_share),
+    ("POST", r"/publications/([^/]+)/channels/([^/]+)/reconcile", channel_reconcile),
 ]
 
 

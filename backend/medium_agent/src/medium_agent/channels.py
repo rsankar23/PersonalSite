@@ -21,6 +21,7 @@ class Channel:
     validate_url: Any = None        # (url, body) -> str ; raises ApiError
     guide: Any = None               # (pub, site_url) -> dict
     share: Any = None               # (pub, site_url, body, state) -> channel record
+    reconcile: Any = None           # (pub, body) -> channel record ; settles an unknown share outcome
     legacy_sync: Any = None         # (draft_state, record) -> None ; mutates draft state
 
 
@@ -62,4 +63,5 @@ register(Channel("medium", "Medium", position=10, linkable=True,
                  validate_url="medium_agent.medium:validate_url", guide="medium_agent.medium:import_guide",
                  legacy_sync="medium_agent.medium:sync_draft"))
 register(Channel("linkedin", "LinkedIn", position=20,
-                 share="medium_agent.linkedin:share_publication", legacy_sync="medium_agent.linkedin:sync_draft"))
+                 share="medium_agent.linkedin:share_publication",
+                 reconcile="medium_agent.linkedin:reconcile", legacy_sync="medium_agent.linkedin:sync_draft"))

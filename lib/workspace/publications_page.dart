@@ -114,6 +114,7 @@ class _PublicationsPageState extends State<PublicationsPage> {
   }
 
   Future<void> _loadDetail(String slug, {bool bust = false}) async {
+    final seq = ++_detailSeq; // also invalidates any request still in flight for another slug
     final cached = _details[slug];
     if (cached != null) {
       setState(() {
@@ -122,7 +123,6 @@ class _PublicationsPageState extends State<PublicationsPage> {
       });
       return;
     }
-    final seq = ++_detailSeq;
     setState(() {
       _detailLoading = true;
       _detailError = null;
@@ -242,7 +242,6 @@ class _PublicationsPageState extends State<PublicationsPage> {
           loading: _detailLoading,
           error: _detailError,
           onRetry: _selected == null ? null : () => _loadDetail(_selected!, bust: true),
-          backendBase: _client.baseUrl,
           busy: _busy,
           ownerError: _ownerError,
           onRecordMedium: _recordMedium,
@@ -355,8 +354,9 @@ class _ListSkeleton extends StatelessWidget {
 // -------------------------------------------------------------------- list
 
 class _Thumb extends StatelessWidget {
-  const _Thumb(this.hero);
+  const _Thumb(this.hero, this.ownUrl);
   final PublicationImage? hero;
+  final String? ownUrl;
   static const double size = 64;
 
   @override
@@ -369,7 +369,7 @@ class _Thumb extends StatelessWidget {
         );
     return ClipRRect(
       borderRadius: BorderRadius.circular(6),
-      child: hero == null
+      child: hero == null || !_sameOrigin(Uri.parse(hero!.url), ownUrl)
           ? placeholder()
           : Image.network(
               hero!.url,
@@ -415,7 +415,7 @@ class _PublicationList extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _Thumb(p.hero),
+                _Thumb(p.hero, p.url),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
@@ -455,7 +455,6 @@ class _DetailPane extends StatelessWidget {
     required this.loading,
     required this.error,
     required this.onRetry,
-    required this.backendBase,
     required this.busy,
     required this.ownerError,
     required this.onRecordMedium,
@@ -467,7 +466,6 @@ class _DetailPane extends StatelessWidget {
   final bool loading;
   final String? error;
   final VoidCallback? onRetry;
-  final String? backendBase;
   final bool busy;
   final String? ownerError;
   final Future<void> Function(Publication pub, String url, bool custom) onRecordMedium;
@@ -501,7 +499,7 @@ class _DetailPane extends StatelessWidget {
           const SizedBox(height: 10),
           Text(p.subtitle, style: AppText.sans(14, color: AppColors.muted, height: 1.5)),
         ],
-        if (p.hero != null) ...[
+        if (p.hero != null && _sameOrigin(Uri.parse(p.hero!.url), p.url)) ...[
           const SizedBox(height: 18),
           ClipRRect(
             borderRadius: BorderRadius.circular(8),
@@ -520,7 +518,7 @@ class _DetailPane extends StatelessWidget {
         ],
         const SizedBox(height: 18),
         if (p.markdown != null)
-          WsCard(padding: const EdgeInsets.all(24), child: _Article(markdown: p.markdown!, backendBase: backendBase)),
+          WsCard(padding: const EdgeInsets.all(24), child: _Article(markdown: p.markdown!, ownUrl: p.url)),
         if (error != null) ...[
           const SizedBox(height: 10),
           Text(error!, style: AppText.sans(12, color: AppColors.errorText)),
@@ -549,9 +547,11 @@ Future<void> _openHttp(String? href) async {
 }
 
 class _Article extends StatelessWidget {
-  const _Article({required this.markdown, required this.backendBase});
+  const _Article({required this.markdown, required this.ownUrl});
   final String markdown;
-  final String? backendBase;
+
+  /// The publication's own URL; images are only fetched from its origin (where the backend publishes).
+  final String? ownUrl;
 
   @override
   Widget build(BuildContext context) {
@@ -581,9 +581,9 @@ class _Article extends StatelessWidget {
       shrinkWrap: true,
       styleSheet: sheet,
       onTapLink: (text, href, title) => _openHttp(href),
-      // Only images from the backend itself are fetched; any other host is shown as a plain link.
+      // Only images from the publication's own origin are fetched; any other host is shown as a plain link.
       imageBuilder: (uri, title, alt) {
-        if (_sameOrigin(uri, backendBase)) {
+        if (_sameOrigin(uri, ownUrl)) {
           return Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Image.network(
@@ -841,13 +841,16 @@ class _LinkedInBlockState extends State<_LinkedInBlock> {
   @override
   Widget build(BuildContext context) {
     final ch = widget.channel;
-    if (ch.published && ch.url != null) {
+    if (ch.published) {
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _ChannelHeader(ch),
         const SizedBox(height: 10),
         Text('Shared on LinkedIn', style: AppText.sans(12, weight: FontWeight.w600)),
         const SizedBox(height: 8),
-        _UrlRow(ch.url!),
+        if (ch.url != null)
+          _UrlRow(ch.url!)
+        else
+          Text('Posted, link unavailable. Check your LinkedIn feed.', style: AppText.sans(12, color: AppColors.muted)),
       ]);
     }
     final mediumReady = widget.pub.channel('medium')?.published ?? false;

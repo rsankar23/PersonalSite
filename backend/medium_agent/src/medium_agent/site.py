@@ -47,7 +47,7 @@ def _json_ld(data: dict) -> str:
 
 def render_article_html(pub: dict, base_url: str) -> str:
     url = publications.site_url(pub, base_url)
-    hero = publications.detail(pub, base_url)["hero"]
+    hero = publications.hero_view(pub, base_url, True)
     desc = pub["seo_description"] or pub["subtitle"]
     meta = [
         f'<meta name="description" content="{_e(desc)}">',

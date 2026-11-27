@@ -113,6 +113,64 @@ class _Cleaner(HTMLParser):
         return "".join(self.out)
 
 
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
+_DROP_BLOCK = re.compile(r"<(%s)\b.*?</\1\s*>" % "|".join(sorted(DROP_WITH_CONTENT)), re.IGNORECASE | re.DOTALL)
+_HTML_TAG = re.compile(r"<!--.*?-->|<(?!https?://)/?[A-Za-z!?][^>]*>", re.DOTALL)
+_STRAY_LT = re.compile(r"<(?=[A-Za-z/!?])(?!https?://)")
+_LINK = re.compile(r"(!?)\[([^\]\n]*)\]\(\s*<?((?:[^\s()>]|\([^\s()]*\))*)[^()\n]*\)")
+_REF_DEF = re.compile(r"^ {0,3}\[[^\]\n]+\]:\s*<?([^\s>]*)[^\n]*$", re.MULTILINE)
+
+
+def _md_text(text: str) -> str:
+    """Strip raw HTML and unsafe link targets from markdown prose (not code)."""
+    text = _DROP_BLOCK.sub("", text)
+
+    def prose(chunk: str) -> str:
+        chunk = _HTML_TAG.sub("", chunk)
+        return _STRAY_LT.sub("&lt;", chunk)
+
+    parts, last = [], 0
+    for m in _CODE_SPAN.finditer(text):   # inline code is kept verbatim
+        parts.append(prose(text[last:m.start()]))
+        parts.append(m.group(0))
+        last = m.end()
+    parts.append(prose(text[last:]))
+    text = "".join(parts)
+
+    def link(m):
+        bang, label, target = m.groups()
+        scheme = _scheme(html.unescape(target))
+        if scheme in ("http", "https") or (not bang and scheme in ("", "mailto")):
+            return m.group(0)
+        return label
+    text = _LINK.sub(link, text)
+    return _REF_DEF.sub(lambda m: m.group(0) if _scheme(html.unescape(m.group(1))) in ("", "http", "https", "mailto") else "", text)
+
+
+def clean_markdown(text: str) -> str:
+    """Markdown that is safe to hand to any renderer: raw HTML (outside code) and non-http(s)/mailto link
+    targets are removed. Fenced code and inline code are kept verbatim."""
+    out, prose, fence = [], [], None
+    for line in text.split("\n"):
+        m = _FENCE.match(line)
+        if fence is None:
+            if m:
+                if prose:
+                    out.append(_md_text("\n".join(prose)))
+                prose, fence = [], m.group(1)
+                out.append(line)
+            else:
+                prose.append(line)
+        else:
+            out.append(line)
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip().strip(fence[0]):
+                fence = None
+    if prose:
+        out.append(_md_text("\n".join(prose)))
+    return "\n".join(out)
+
+
 def clean(html_text: str) -> str:
     p = _Cleaner()
     p.feed(html_text)

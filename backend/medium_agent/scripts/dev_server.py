@@ -98,7 +98,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(413, b'{"error": "Body too large"}')
         event = {
             "headers": {k.lower(): v for k, v in self.headers.items()},
-            "requestContext": {"http": {"method": method, "path": parts.path}, "domainName": self.headers.get("Host")},
+            "requestContext": {"http": {"method": method, "path": parts.path}},   # no domainName: local dev
             "queryStringParameters": dict(parse_qsl(parts.query)),
             "body": self.rfile.read(length).decode() if length else "",
         }
@@ -114,5 +114,5 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     print(f"Medium agent API on http://127.0.0.1:{PORT}  (data: {os.environ['LOCAL_DATA_DIR']})")
-    print(f"x-api-key: {os.environ.get('LOCAL_API_KEY', 'dev-key')}   CORS origin: {ALLOWED_ORIGIN}")
+    print(f"Auth enabled (send x-api-key; the key is read from LOCAL_API_KEY)   CORS origin: {ALLOWED_ORIGIN}")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
