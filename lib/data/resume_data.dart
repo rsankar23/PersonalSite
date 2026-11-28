@@ -46,7 +46,7 @@ class ResumeData {
   static const tagline =
       'Building AI at the intersection of engineering, healthcare & responsibility.';
   static const summary =
-      'Associate Director, Forward Deployed Engineer at Novartis, and Product Owner & ML Engineer at Pfizer. My work spans agentic systems, applied machine learning and responsible AI, grounded in biomedical engineering and computer science.';
+      'Associate Director, Forward Deployed Engineer at Novartis, previously Product Owner & ML Engineer at Pfizer. My work spans agentic systems, applied machine learning and responsible AI, grounded in biomedical engineering and computer science.';
 
   static const fields = [
     'Biomedical engineering',
@@ -60,7 +60,7 @@ class ResumeData {
 
   static const experienceHeading = 'Applied AI. Responsible systems.';
   static const experienceNote =
-      'The current appointments below are concurrent.';
+      'The two Pfizer appointments below ran concurrently.';
 
   static const experience = [
     Experience(
@@ -80,7 +80,7 @@ class ResumeData {
       title: 'Product Owner & ML Engineer',
       company: 'Pfizer Inc. · New York, NY',
       team: 'Pfizer AI Product Center of Excellence Team',
-      dates: 'JUL 2024 — PRESENT',
+      dates: 'JUL 2024 — FEB 2026',
       bullets: [
         'Directed a team of 20 engineers managing an oncology AI engineering project portfolio of over \$32.5MM.',
         'Engineered multi-agent models and advanced RAG patterns using LangChain and LangGraph; developed topic modelling with Hierarchical Dirichlet Processing and clustering.',
@@ -91,7 +91,7 @@ class ResumeData {
       title: 'Product Owner',
       company: 'Pfizer Inc. · New York, NY',
       team: 'Responsible AI Research Team',
-      dates: 'JAN 2024 — PRESENT',
+      dates: 'JAN 2024 — FEB 2026',
       bullets: [
         'Designed organizational onboarding and escalation schemas for AI platforms valued at over \$250MM.',
         'Built a model evaluation API using PyTorch and DeepEval, assessing model data, mechanics and output.',
