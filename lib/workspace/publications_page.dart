@@ -494,7 +494,7 @@ class _DetailPane extends StatelessWidget {
       children: [
         MonoLabel(_date(p.publishedAt)),
         const SizedBox(height: 8),
-        Semantics(header: true, child: Text(p.title, style: AppText.serif(wide ? 38 : 30, height: 1.1))),
+        Semantics(header: true, child: Text(p.title, style: AppText.serif(wide ? 30 : 22, height: 1.1))),
         if (p.subtitle.isNotEmpty) ...[
           const SizedBox(height: 10),
           Text(p.subtitle, style: AppText.sans(14, color: AppColors.muted, height: 1.5)),
@@ -558,9 +558,9 @@ class _Article extends StatelessWidget {
     final body = AppText.sans(14, height: 1.7);
     final sheet = MarkdownStyleSheet(
       p: body,
-      h1: AppText.serif(30),
-      h2: AppText.serif(26),
-      h3: AppText.serif(22),
+      h1: AppText.serif(22),
+      h2: AppText.serif(20),
+      h3: AppText.serif(18),
       h4: AppText.sans(15, weight: FontWeight.w600),
       a: AppText.sans(14, color: AppColors.accent, height: 1.7).copyWith(decoration: TextDecoration.underline),
       strong: body.copyWith(fontWeight: FontWeight.w600),

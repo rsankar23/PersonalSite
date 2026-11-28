@@ -23,7 +23,7 @@ class StatusPill extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration:
-          BoxDecoration(color: bg, borderRadius: BorderRadius.circular(4)),
+          BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999)),
       child: Text(text, style: AppText.sans(11, color: fg, height: 1.1)),
     );
   }
@@ -110,9 +110,11 @@ class WsButton extends StatelessWidget {
                 : AppColors.surface;
     final Color fg = disabled
         ? AppColors.muted
-        : (primary || dark)
-            ? Colors.white
-            : AppColors.ink;
+        : primary
+            ? AppColors.onAccent
+            : dark
+                ? AppColors.background
+                : AppColors.ink;
     final borderColor = disabled
         ? AppColors.border
         : primary
@@ -128,11 +130,11 @@ class WsButton extends StatelessWidget {
       child: Material(
         color: bg,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(999),
           side: BorderSide(color: borderColor),
         ),
         child: InkWell(
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(999),
           onTap: onPressed,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 38),
@@ -148,7 +150,8 @@ class WsButton extends StatelessWidget {
                   ],
                   Flexible(
                     child: Text(label,
-                        style: AppText.sans(13, color: fg, height: 1.2),
+                        style: AppText.sans(13,
+                            color: fg, height: 1.2, weight: FontWeight.w600),
                         textAlign: TextAlign.center),
                   ),
                 ],
@@ -235,7 +238,7 @@ class PageHeading extends StatelessWidget {
         const SizedBox(height: 10),
         Semantics(
           header: true,
-          child: Text(title, style: AppText.serif(wide ? 46 : 36, height: 1.1)),
+          child: Text(title, style: AppText.serif(wide ? 38 : 28, height: 1.1)),
         ),
         const SizedBox(height: 10),
         Text(subtitle,
@@ -361,7 +364,7 @@ class WsCheckbox extends StatelessWidget {
                       color: value ? AppColors.accent : AppColors.muted),
                 ),
                 child: value
-                    ? const Icon(Icons.check, size: 12, color: Colors.white)
+                    ? const Icon(Icons.check, size: 12, color: AppColors.onAccent)
                     : null,
               ),
               const SizedBox(width: 9),
@@ -460,7 +463,7 @@ class DialogHeader extends StatelessWidget {
         const SizedBox(height: 6),
         Semantics(
           header: true,
-          child: Text(title, style: AppText.serif(34, height: 1.1)),
+          child: Text(title, style: AppText.serif(26, height: 1.1)),
         ),
         if (subtitle != null) ...[
           const SizedBox(height: 12),

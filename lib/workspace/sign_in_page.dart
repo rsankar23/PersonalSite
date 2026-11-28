@@ -100,7 +100,7 @@ class _MobileBrand extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      color: AppColors.dark,
+      decoration: const BoxDecoration(gradient: AppGradients.hero),
       padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
       child: const _BrandRow(),
     );
@@ -115,14 +115,14 @@ class _BrandRow extends StatelessWidget {
     return Row(
       children: [
         Text('rs.',
-            style: AppText.serif(52, color: AppColors.background, height: 1)),
+            style: AppText.serif(36, color: AppColors.ink, height: 1)),
         const SizedBox(width: 18),
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('Revath Sankar',
                 style:
-                    AppText.sans(14, color: AppColors.background, height: 1.2)),
+                    AppText.sans(14, color: AppColors.ink, height: 1.2)),
             const SizedBox(height: 5),
             MonoLabel('PRIVATE WORKSPACE', color: AppColors.darkMuted),
           ],
@@ -150,8 +150,8 @@ class _Intro extends StatelessWidget {
         ),
         const SizedBox(height: 26),
         Text('A place for work in progress.',
-            style: AppText.serif(wide ? 76 : 40,
-                color: AppColors.background, height: wide ? 1.04 : 1.1)),
+            style: AppText.serif(wide ? 56 : 32,
+                color: AppColors.ink, height: wide ? 1.04 : 1.1)),
         const SizedBox(height: 26),
         Text(
           'Plan the next idea. Shape a draft. Review what your agents create. A personal workspace, with you in control.',
@@ -179,8 +179,8 @@ class _Intro extends StatelessWidget {
                         MonoLabel('0${i + 1}', color: AppColors.darkMuted),
                         const SizedBox(height: 12),
                         Text(stages[i],
-                            style: AppText.serif(wide ? 31 : 28,
-                                color: AppColors.background, height: 1.1)),
+                            style: AppText.serif(wide ? 24 : 22,
+                                color: AppColors.ink, height: 1.1)),
                       ],
                     ),
                 ],
@@ -205,7 +205,7 @@ class _Intro extends StatelessWidget {
 
     if (!wide) {
       return Container(
-        color: AppColors.dark,
+        decoration: const BoxDecoration(gradient: AppGradients.hero),
         width: double.infinity,
         padding: padding,
         child: content,
@@ -214,7 +214,7 @@ class _Intro extends StatelessWidget {
 
     // Wide: fill the viewport height, but scroll if the content is taller.
     return Container(
-      color: AppColors.dark,
+      decoration: const BoxDecoration(gradient: AppGradients.hero),
       child: LayoutBuilder(
         builder: (context, c) => SingleChildScrollView(
           child: ConstrainedBox(
@@ -264,7 +264,7 @@ class _Form extends StatelessWidget {
           Semantics(
             header: true,
             child: Text('Sign in to your workspace.',
-                style: AppText.serif(wide ? 56 : 44, height: 1.1)),
+                style: AppText.serif(wide ? 42 : 34, height: 1.1)),
           ),
           const SizedBox(height: 14),
           Text(
@@ -349,16 +349,16 @@ class _Form extends StatelessWidget {
                           width: 18,
                           height: 18,
                           child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.white))
+                              strokeWidth: 2, color: AppColors.onAccent))
                       : Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(error ? 'Try again' : 'Sign in',
                                 style: AppText.sans(14,
-                                    color: Colors.white, height: 1.2)),
+                                    color: AppColors.onAccent, height: 1.2)),
                             const SizedBox(width: 12),
                             const Icon(Icons.arrow_forward,
-                                size: 17, color: Colors.white),
+                                size: 17, color: AppColors.onAccent),
                           ],
                         ),
                 ),

@@ -52,7 +52,16 @@ class WorkspaceShell extends StatelessWidget {
     final wide = Responsive.of(context).wide;
     final state = WorkspaceScope.of(context);
 
-    final body = Column(
+    final body = DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [AppColors.heroTop, AppColors.background],
+          stops: [0, 0.45],
+        ),
+      ),
+      child: Column(
       children: [
         _TopBar(crumb: crumb, wide: wide),
         Expanded(
@@ -63,7 +72,7 @@ class WorkspaceShell extends StatelessWidget {
           ),
         ),
       ],
-    );
+    ));
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -105,7 +114,7 @@ class _TopBar extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: AppText.sans(11, color: AppColors.muted, height: 1.2)),
           ),
-          const StatusPill('Demo data', tone: PillTone.blue),
+          Text('Demo data', style: AppText.sans(11, color: AppColors.accent, height: 1.2)),
           if (wide) ...[
             const SizedBox(width: 14),
             const MonoLabel('19 OCT 2026 · SAMPLE DAY'),
@@ -160,14 +169,14 @@ class _Identity extends StatelessWidget {
     return Row(
       children: [
         Text('rs.',
-            style: AppText.serif(34, color: AppColors.background, height: 1)),
+            style: AppText.serif(26, color: AppColors.ink, height: 1.1)),
         const SizedBox(width: 12),
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('Revath Sankar',
                 style:
-                    AppText.sans(12, color: AppColors.background, height: 1.2)),
+                    AppText.sans(12, color: AppColors.ink, height: 1.2)),
             const SizedBox(height: 4),
             MonoLabel('PERSONAL WORKSPACE',
                 color: AppColors.darkMuted, size: 8),
@@ -187,15 +196,15 @@ class _SideLink extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = selected ? Colors.white : AppColors.darkMuted;
+    final fg = selected ? AppColors.onAccent : AppColors.darkMuted;
     final count = item.route == Routes.tasks ? state.openTasks.length : null;
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: Material(
         color: selected ? AppColors.accent : Colors.transparent,
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(6),
         child: InkWell(
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(6),
           onTap: selected ? null : () => goTo(context, item.route),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
@@ -240,7 +249,7 @@ class _SandboxNote extends StatelessWidget {
               style: AppText.sans(11, color: AppColors.darkMuted, height: 1.5)),
           const SizedBox(height: 10),
           Text('Publishing is disabled ↗',
-              style: AppText.sans(11, color: AppColors.background, height: 1.3)),
+              style: AppText.sans(11, color: AppColors.ink, height: 1.3)),
         ],
       ),
     );
@@ -284,7 +293,7 @@ class _UserRow extends StatelessWidget {
           decoration: const BoxDecoration(
               color: AppColors.darkBorder, shape: BoxShape.circle),
           child: Text('RS',
-              style: AppText.sans(9, color: AppColors.background, height: 1)),
+              style: AppText.sans(9, color: AppColors.ink, height: 1)),
         ),
         const SizedBox(width: 10),
         Column(
@@ -292,7 +301,7 @@ class _UserRow extends StatelessWidget {
           children: [
             Text('Revath Sankar',
                 style:
-                    AppText.sans(11, color: AppColors.background, height: 1.2)),
+                    AppText.sans(11, color: AppColors.ink, height: 1.2)),
             const SizedBox(height: 3),
             Row(
               children: [
@@ -379,7 +388,7 @@ class _MobileTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = selected ? Colors.white : AppColors.darkMuted;
+    final fg = selected ? AppColors.accent : AppColors.darkMuted;
     return InkWell(
       onTap: selected ? null : () => goTo(context, item.route),
       child: Container(

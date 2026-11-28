@@ -83,7 +83,7 @@ class _PersonalSiteAppState extends State<PersonalSiteApp> {
           snackBarTheme: SnackBarThemeData(
             backgroundColor: AppColors.ink,
             behavior: SnackBarBehavior.floating,
-            contentTextStyle: AppText.sans(12, color: Colors.white),
+            contentTextStyle: AppText.sans(12, color: AppColors.background),
           ),
         ),
         initialRoute: Routes.home,

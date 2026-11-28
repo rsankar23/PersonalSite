@@ -90,7 +90,7 @@ class _Navigation extends StatelessWidget {
           height: 96,
           child: Row(
             children: [
-              Text('rs.', style: AppText.serif(44, height: 1)),
+              Text('rs.', style: AppText.serif(32, height: 1.18)),
               const SizedBox(width: 18),
               Text('REVATH SANKAR / PERSONAL SITE',
                   style: AppText.mono(10, height: 1.2)),
@@ -121,7 +121,7 @@ class _Navigation extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('rs.', style: AppText.serif(42, height: 1)),
+              Text('rs.', style: AppText.serif(32, height: 1.18)),
               ActionButton(
                 label: 'Private workspace ↗',
                 onPressed: onPrivate,
@@ -160,7 +160,7 @@ class _Introduction extends StatelessWidget {
     final r = Responsive.of(context);
     final wide = r.wide;
 
-    final nameSize = wide ? (r.width * 0.0778).clamp(72.0, 112.0) : 72.0;
+    final nameSize = wide ? (r.width * 0.059).clamp(64.0, 85.0) : 56.0;
 
     final profile = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -178,7 +178,7 @@ class _Introduction extends StatelessWidget {
         ),
         SizedBox(height: wide ? 22 : 24),
         Text(ResumeData.tagline,
-            style: AppText.serif(wide ? 42 : 34, height: wide ? 1.13 : 1.1)),
+            style: AppText.serif(wide ? 30 : 26, height: 1.18)),
         SizedBox(height: wide ? 22 : 24),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 710),
@@ -257,6 +257,7 @@ class _Introduction extends StatelessWidget {
     );
 
     return Band(
+      gradient: AppGradients.hero,
       padding: wide
           ? const EdgeInsets.only(top: 64, bottom: 56)
           : const EdgeInsets.only(top: 36, bottom: 36),
@@ -327,7 +328,7 @@ class _FieldsOfPractice extends StatelessWidget {
                   SizedBox(width: wide ? 16 : 14),
                   Expanded(
                     child: Text(ResumeData.fields[i],
-                        style: AppText.serif(wide ? 28 : 27,
+                        style: AppText.serif(wide ? 20 : 20,
                             color: AppColors.accent)),
                   ),
                 ],
@@ -389,7 +390,7 @@ class _Experience extends StatelessWidget {
         Semantics(
           header: true,
           child: Text(ResumeData.experienceHeading,
-              style: AppText.serif(wide ? 44 : 36, height: wide ? 1.2 : 1.1)),
+              style: AppText.serif(wide ? 28 : 26, height: 1.2)),
         ),
         SizedBox(height: wide ? 18 : 20),
         if (wide)
@@ -424,7 +425,7 @@ class _ExperienceEntry extends StatelessWidget {
     final details = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(entry.title, style: AppText.serif(wide ? 30 : 31)),
+        Text(entry.title, style: AppText.serif(wide ? 23 : 23, height: 1.18)),
         SizedBox(height: wide ? 6 : 12),
         Text(entry.company,
             style: AppText.sans(13, height: wide ? 1.4 : 1.65)),
@@ -510,7 +511,7 @@ class _Background extends StatelessWidget {
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(
                   border: Border.all(color: AppColors.border),
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(s, style: AppText.sans(11, height: 1.2)),
               ),
@@ -546,7 +547,7 @@ class _EducationEntry extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(entry.school, style: AppText.serif(27, height: 1.15)),
+          Text(entry.school, style: AppText.serif(21, height: 1.18)),
           const SizedBox(height: 9),
           for (final l in entry.degreeLines)
             Text(l,
@@ -581,7 +582,7 @@ class _Leadership extends StatelessWidget {
         Semantics(
           header: true,
           child: Text(ResumeData.leadershipHeading,
-              style: AppText.serif(wide ? 36 : 36)),
+              style: AppText.serif(wide ? 26 : 26)),
         ),
         SizedBox(height: wide ? 28 : 20),
         for (final l in ResumeData.leadership) _LeadershipRow(l),
@@ -706,13 +707,13 @@ class _Contact extends StatelessWidget {
         Semantics(
           header: true,
           child: Text(ResumeData.contactHeading,
-              style: AppText.serif(wide ? 52 : 44,
-                  color: AppColors.background, height: 1.1)),
+              style: AppText.serif(wide ? 32 : 30,
+                  color: AppColors.ink, height: 1.1)),
         ),
         const SizedBox(height: 18),
         TextLink(
           '${ResumeData.email} ↗',
-          style: AppText.sans(14, color: AppColors.background, height: 1.4),
+          style: AppText.sans(14, color: AppColors.ink, height: 1.4),
           onTap: () => openLink(context, 'mailto:${ResumeData.email}'),
         ),
       ],
@@ -725,7 +726,7 @@ class _Contact extends StatelessWidget {
       children: [
         TextLink(
           '${ResumeData.linkedIn} ↗',
-          style: detailStyle.copyWith(color: AppColors.background),
+          style: detailStyle.copyWith(color: AppColors.ink),
           onTap: () => openLink(context, 'https://${ResumeData.linkedIn}'),
         ),
         const SizedBox(height: 14),

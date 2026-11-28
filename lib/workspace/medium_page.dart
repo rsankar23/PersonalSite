@@ -352,7 +352,7 @@ class _StageTile extends StatelessWidget {
                   children: [
                     MonoLabel('0$index', size: 8),
                     Text('$count',
-                        style: AppText.serif(26,
+                        style: AppText.serif(20,
                             color: selected ? AppColors.accent : AppColors.ink,
                             height: 1)),
                   ],
@@ -558,7 +558,7 @@ class _SimulatedRun extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           Text(draft?.title ?? 'Untitled',
-              style: AppText.serif(30, height: 1.1)),
+              style: AppText.serif(22, height: 1.1)),
           const SizedBox(height: 10),
           Text(
             'Preparing a sample draft from the existing outline. No agent is executing and no external service is being called.',
@@ -727,7 +727,7 @@ class _DraftPreview extends StatelessWidget {
           const SizedBox(height: 16),
           Semantics(
             header: true,
-            child: Text(draft.title, style: AppText.serif(34, height: 1.1)),
+            child: Text(draft.title, style: AppText.serif(26, height: 1.1)),
           ),
           const SizedBox(height: 10),
           Text(
@@ -735,7 +735,7 @@ class _DraftPreview extends StatelessWidget {
             style: AppText.sans(10, color: AppColors.muted),
           ),
           const SizedBox(height: 16),
-          Text(draft.excerpt, style: AppText.serif(22, height: 1.35)),
+          Text(draft.excerpt, style: AppText.serif(18, height: 1.35)),
           if (draft.sources.isNotEmpty) ...[
             const SizedBox(height: 14),
             TextLink('Open full draft & sources ↗',
@@ -913,7 +913,7 @@ class _DraftPreview extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(draft.title, style: AppText.serif(26, height: 1.1)),
+                  Text(draft.title, style: AppText.serif(20, height: 1.1)),
                   const SizedBox(height: 8),
                   Text(
                       'Draft ${draft.version} · ${draft.meta.split(' · ').first} · Prepared by Medium agent',

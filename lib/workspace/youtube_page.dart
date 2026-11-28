@@ -56,7 +56,7 @@ class _YoutubePageState extends State<YoutubePage> {
                 ],
               ),
               const SizedBox(height: 14),
-              Text('Demo studio', style: AppText.serif(26, height: 1.1)),
+              Text('Demo studio', style: AppText.serif(20, height: 1.1)),
               const SizedBox(height: 10),
               Text(
                 'Illustrative channel only. No live channel, uploads or audience data are connected.',
@@ -482,7 +482,7 @@ class _RunCard extends StatelessWidget {
                   : done
                       ? 'Preview v2 is ready.'
                       : 'Assembling your preview.',
-              style: AppText.serif(36, height: 1.1),
+              style: AppText.serif(28, height: 1.1),
             ),
           ),
           const SizedBox(height: 10),
@@ -656,7 +656,7 @@ class _ApprovalQueue extends StatelessWidget {
             children: [
               Expanded(
                 child: Text('From prompt to pipeline',
-                    style: AppText.serif(30, height: 1.1)),
+                    style: AppText.serif(22, height: 1.1)),
               ),
               StatusPill('Video ${state.videoVersion}'),
             ],
@@ -812,8 +812,8 @@ class _VideoMock extends StatelessWidget {
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerLeft,
                         child: Text('From prompt\nto pipeline.',
-                            style: AppText.serif(wide ? 54 : 30,
-                                color: AppColors.background, height: 1.05)),
+                            style: AppText.serif(wide ? 40 : 22,
+                                color: AppColors.ink, height: 1.05)),
                       ),
                     ),
                   ),
@@ -840,7 +840,7 @@ class _VideoMock extends StatelessWidget {
                   onTap: () => demoSnack(context,
                       'Playback is not available in the demo. This is a static preview.'),
                   child: const Icon(Icons.play_arrow_outlined,
-                      size: 22, color: AppColors.background),
+                      size: 22, color: AppColors.ink),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -850,7 +850,7 @@ class _VideoMock extends StatelessWidget {
                 MonoLabel('00:08 / 06:24', color: AppColors.darkMuted, size: 8),
                 const SizedBox(width: 12),
                 const Icon(Icons.fullscreen,
-                    size: 18, color: AppColors.background),
+                    size: 18, color: AppColors.ink),
               ],
             ),
           ],
@@ -877,7 +877,7 @@ class _Step extends StatelessWidget {
         borderRadius: BorderRadius.circular(3),
       ),
       child: Text(label,
-          style: AppText.mono(9, color: AppColors.background, height: 1.2)),
+          style: AppText.mono(9, color: AppColors.ink, height: 1.2)),
     );
   }
 }

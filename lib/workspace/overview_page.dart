@@ -111,7 +111,7 @@ class _LoadingBanner extends StatelessWidget {
             decoration: const BoxDecoration(
                 color: AppColors.accent, shape: BoxShape.circle),
             child: const CircularProgressIndicator(
-                strokeWidth: 2, color: Colors.white),
+                strokeWidth: 2, color: AppColors.onAccent),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -227,7 +227,7 @@ class _Metric extends StatelessWidget {
               if (loading)
                 const _Bone(w: 38, h: 26)
               else
-                Text(value, style: AppText.serif(42, height: 1)),
+                Text(value, style: AppText.serif(32, height: 1)),
               if (!loading) const MonoLabel('DEMO', size: 8),
             ],
           ),
@@ -346,7 +346,7 @@ class _AgentCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 18),
-          Text(title, style: AppText.serif(30, height: 1.1)),
+          Text(title, style: AppText.serif(22, height: 1.1)),
           const SizedBox(height: 18),
           if (loading) ...[
             const _Bone(h: 10),
@@ -532,7 +532,7 @@ class _ReviewInbox extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('Your review, please.',
-                  style: AppText.serif(28, color: AppColors.accent, height: 1.1)),
+                  style: AppText.serif(22, color: AppColors.accent, height: 1.1)),
               if (!loading)
                 MonoLabel(pad2(items.length), color: AppColors.accent),
             ],

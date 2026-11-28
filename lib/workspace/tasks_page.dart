@@ -164,7 +164,7 @@ class _Tab extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
             child: Text(label,
                 style: AppText.sans(12,
-                    color: active ? Colors.white : AppColors.muted, height: 1.1)),
+                    color: active ? AppColors.background : AppColors.muted, height: 1.1)),
           ),
         ),
       ),
@@ -500,7 +500,7 @@ class _TaskDetailState extends State<_TaskDetail> {
         const SizedBox(height: 6),
         Semantics(
           header: true,
-          child: Text(t.title, style: AppText.serif(32, height: 1.1)),
+          child: Text(t.title, style: AppText.serif(26, height: 1.1)),
         ),
         if (t.description.isNotEmpty) ...[
           const SizedBox(height: 14),

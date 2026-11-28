@@ -20,12 +20,14 @@ class Band extends StatelessWidget {
     super.key,
     required this.child,
     this.color,
+    this.gradient,
     this.border,
     this.padding = EdgeInsets.zero,
   });
 
   final Widget child;
   final Color? color;
+  final Gradient? gradient;
   final Border? border;
   final EdgeInsets padding;
 
@@ -34,7 +36,7 @@ class Band extends StatelessWidget {
     final r = Responsive.of(context);
     return Container(
       width: double.infinity,
-      decoration: BoxDecoration(color: color, border: border),
+      decoration: BoxDecoration(color: color, gradient: gradient, border: border),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: Breakpoints.maxContent),
@@ -94,7 +96,7 @@ class ActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = primary ? Colors.white : AppColors.ink;
+    final fg = primary ? AppColors.onAccent : AppColors.ink;
     final wide = Responsive.of(context).wide;
     final child = Row(
       mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
@@ -108,7 +110,7 @@ class ActionButton extends StatelessWidget {
             style: AppText.sans(wide ? 13 : 14,
                 color: fg,
                 height: 1.2,
-                weight: wide ? FontWeight.w400 : FontWeight.w500)),
+                weight: FontWeight.w600)),
       ],
     );
     final button = Semantics(
@@ -117,12 +119,12 @@ class ActionButton extends StatelessWidget {
       child: Material(
         color: primary ? AppColors.accent : AppColors.surface,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(999),
           side: BorderSide(
               color: primary ? AppColors.accent : AppColors.border),
         ),
         child: InkWell(
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(999),
           onTap: onPressed,
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: wide ? 40 : 48),
