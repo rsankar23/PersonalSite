@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/resume_data.dart';
+import '../data/resume_download.dart';
 import '../state/workspace_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
@@ -31,7 +32,7 @@ class _ResumePageState extends State<ResumePage> {
         .pushNamed(signedIn ? Routes.overview : Routes.signIn);
   }
 
-  void _downloadResume() => showComingSoon(context, 'The résumé PDF');
+  void _downloadResume() => downloadResume(context);
 
   void _getInTouch() => _scrollTo(_contactKey);
 
@@ -427,10 +428,12 @@ class _ExperienceEntry extends StatelessWidget {
         SizedBox(height: wide ? 6 : 12),
         Text(entry.company,
             style: AppText.sans(13, height: wide ? 1.4 : 1.65)),
-        SizedBox(height: wide ? 6 : 0),
-        Text(entry.team,
-            style: AppText.sans(wide ? 12 : 13,
-                color: AppColors.muted, height: wide ? 1.4 : 1.65)),
+        if (entry.team.isNotEmpty) ...[
+          SizedBox(height: wide ? 6 : 0),
+          Text(entry.team,
+              style: AppText.sans(wide ? 12 : 13,
+                  color: AppColors.muted, height: wide ? 1.4 : 1.65)),
+        ],
       ],
     );
     final dates = Text(entry.dates,

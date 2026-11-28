@@ -46,7 +46,7 @@ class ResumeData {
   static const tagline =
       'Building AI at the intersection of engineering, healthcare & responsibility.';
   static const summary =
-      'Product Owner & ML Engineer at Pfizer. My work spans agentic systems, applied machine learning and responsible AI, grounded in biomedical engineering and computer science.';
+      'Associate Director, Forward Deployed Engineer at Novartis, and Product Owner & ML Engineer at Pfizer. My work spans agentic systems, applied machine learning and responsible AI, grounded in biomedical engineering and computer science.';
 
   static const fields = [
     'Biomedical engineering',
@@ -54,15 +54,28 @@ class ResumeData {
     'Responsible AI',
   ];
 
-  static const currently = 'Product Owner & ML Engineer · Pfizer Inc.';
+  static const currently = 'Associate Director, Forward Deployed Engineer · Novartis Inc.';
   static const schoolsLine =
       'Columbia University  /  The University of Texas at Austin';
 
   static const experienceHeading = 'Applied AI. Responsible systems.';
   static const experienceNote =
-      'The two current Pfizer appointments below are concurrent.';
+      'The current appointments below are concurrent.';
 
   static const experience = [
+    Experience(
+      title: 'Associate Director, Forward Deployed Engineer',
+      company: 'Novartis Inc. · East Hanover, NJ',
+      team: '',
+      dates: 'FEB 2026 — PRESENT',
+      bullets: [
+        'Deployed production-grade reusable agent reference implementations and autonomous workflows across enterprise initiatives.',
+        'Directed a team of over 10 staff-level engineers managing the commercial AI engineering project portfolio.',
+        'Architected an agentic adverse event triage and escalation platform on AWS and LangGraph, with over \$5M in projected savings.',
+        'Led experimentation with hyperscaler vendors including LangSmith, AWS, Dataiku and Snowflake.',
+        'Oversaw research in advanced GenAI, including A2A, harness engineering and memory management.',
+      ],
+    ),
     Experience(
       title: 'Product Owner & ML Engineer',
       company: 'Pfizer Inc. · New York, NY',
