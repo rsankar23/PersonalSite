@@ -48,11 +48,14 @@ def report() -> dict[str, object]:
             "model_artifacts_ready": model_ready,
             "runtime_ready": runtime_ready,
         })
+        result["ltx_authorized"] = settings.ltx_authorized
         limitations = []
         if not model_ready:
             limitations.append("No configured local LTX model artifacts were found.")
         if not runtime_ready:
             limitations.append("No configured local LTX runtime was found.")
+        if not settings.ltx_authorized:
+            limitations.append("The owner has not confirmed that the configured LTX runtime and model are authorized for local use.")
         if free < settings.disk_reserve_bytes:
             limitations.append("Available disk is below the configured reserve.")
         if not mps:

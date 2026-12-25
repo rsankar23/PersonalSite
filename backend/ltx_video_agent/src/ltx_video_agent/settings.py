@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = Field(default=60, ge=1, le=1000)
     model_path: Path | None = None
     runtime_path: Path | None = None
+    ltx_authorized: bool = False
 
     @field_validator("bind_host")
     @classmethod
@@ -81,4 +82,5 @@ class Settings(BaseSettings):
             "disk_reserve_bytes": self.disk_reserve_bytes,
             "model_path": str(self.model_path) if self.model_path else None,
             "runtime_path": str(self.runtime_path) if self.runtime_path else None,
+            "ltx_authorized": self.ltx_authorized,
         }

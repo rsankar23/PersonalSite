@@ -1,14 +1,14 @@
 # LTX video-agent operator runbook
 
-## Preconditions
+## Preconditions and diagnostics
 
-The service is a Mac-local process only. Keep its application data at `~/Library/Application Support/LTXVideoAgent` or another private local directory. It requires Python 3.13, `ffmpeg`, `ffprobe`, a Cloudflare Access JWT JWKS, and enough free disk after the configured reserve. Run:
+The service is a Mac-local process. Keep its data in `~/Library/Application Support/LTXVideoAgent` or another private local directory. It requires Python 3.13, `ffmpeg`, `ffprobe`, Cloudflare Access JWKS, disk space beyond the configured reserve, and a deliberately installed LTX runtime/model for rendering.
 
 ```sh
 backend/ltx_video_agent/.venv/bin/python backend/ltx_video_agent/scripts/diagnose.py --json
 ```
 
-Missing models, a missing runtime, missing MPS, or a missing tunnel are reported limitations, not reasons to run an installer automatically.
+The diagnostic does not install, download, authenticate, render, or publish. Missing MPS, models, runtime, authorization, or tunnel configuration are limitations, not instructions to install anything automatically.
 
 ## Required configuration
 
@@ -16,28 +16,43 @@ Missing models, a missing runtime, missing MPS, or a missing tunnel are reported
 | --- | --- |
 | `LTX_VIDEO_ALLOWED_ORIGIN` | Exact private workspace origin, never `*` |
 | `LTX_VIDEO_ACCESS_AUDIENCE` | Cloudflare Access application audience/AUD tag |
-| `LTX_VIDEO_ACCESS_EMAIL` | One allowed owner email address |
-| `LTX_VIDEO_ACCESS_JWKS_JSON` | Fallback only. Prefer Keychain account `access_jwks_json` in service `com.revathsankar.ltx-video-agent` |
-| `LTX_VIDEO_PORT` | Local port, defaults to `8790` |
-| `LTX_VIDEO_DATA_ROOT` | Private local state/media root |
-| `LTX_VIDEO_DISK_RESERVE_BYTES` | Free bytes preserved before accepting a job's media |
-| `LTX_VIDEO_MODEL_PATH`, `LTX_VIDEO_RUNTIME_PATH` | Deliberately installed local artifact locations only |
+| `LTX_VIDEO_ACCESS_EMAIL` | Single owner email address |
+| `LTX_VIDEO_ACCESS_JWKS_JSON` | Fallback only. Prefer Keychain `com.revathsankar.ltx-video-agent` / `access_jwks_json` |
+| `LTX_VIDEO_DATA_ROOT` | Private local SQLite/media/checkpoint root |
+| `LTX_VIDEO_DISK_RESERVE_BYTES` | Free bytes retained before media is accepted |
+| `LTX_VIDEO_MODEL_PATH`, `LTX_VIDEO_RUNTIME_PATH` | Existing local artifacts selected by the owner |
+| `LTX_VIDEO_LTX_AUTHORIZED` | `true` only after the owner has authorized the configured local runtime/model |
 
-The process refuses any bind host except `127.0.0.1`. It checks Access JWT expiry, signature, key id, audience, and exact email before each API or asset request.
+The process refuses all bind hosts except `127.0.0.1`. It validates Access JWT expiry, signature, key id, audience, and exact email for every API, asset, and output request.
 
-## Cloudflare setup
+## Scene plans, queueing, and recovery
 
-Create the Tunnel and Access application manually. Use the placeholder config in `backend/ltx_video_agent/deploy/` as a shape only. The tunnel origin must be `http://127.0.0.1:8790`. Configure an Access application policy for the single owner email and use its audience in local configuration. Copy the public Access JWKS into Keychain. Never commit tunnel credentials, Access client secrets, certificates, or a filled tunnel config.
+A short job renders one clip. A long job stays unclaimable until the owner saves an editable JSON array of non-empty scene prompts and starts it. The worker stores each long-form scene checkpoint and renders serially. It assembles only validated scene outputs.
 
-## launchd lifecycle
+SQLite has one transactional active claim. A worker lease that expires is recovered to the queue. The first retryable renderer or FFmpeg failure receives one automatic retry. The second retryable failure is terminal until the owner submits a non-empty comment with a manual retry. Denials also require a comment. Job events and job-version snapshots remain append-only; operators must not alter the SQLite database directly.
 
-1. Expand the example plist in `backend/ltx_video_agent/deploy/` only in `~/Library/LaunchAgents/`.
-2. Check it with `plutil -lint`.
-3. Use `launchctl bootstrap gui/$(id -u) ...` and `launchctl kickstart -k ...`.
-4. Inspect with `launchctl print`; inspect the configured stdout and stderr logs.
-5. Upgrade with `bootout`, a fresh service virtual environment, local plist replacement, then `bootstrap`.
-6. Roll back with `bootout`, restored prior virtualenv/plist, and `bootstrap`. Never remove the state/media root as part of a rollback.
+Every successful render retains `media/<job UUID>/manual-publish/` with `video.mp4`, `scene-plan.json`, `metadata.json`, and `checksums.sha256`. This package is the default delivery path.
 
-## Effect policy
+## Review, Telegram, and YouTube delivery
 
-This repository does not invoke LTX, download model files, create Cloudflare resources, send Telegram, authenticate YouTube, upload, or publish. A later component must require explicit owner approval before any external or publishing action.
+Telegram sends only a completion/review URL. It has no approve, deny, retry, upload, or publish commands.
+
+The owner reviews in the authenticated web workspace. `POST /v1/jobs/<id>/deliver` works only after an explicit web approval and accepts only `private` or `unlisted`. It records durable attempted/result events. Without an owner-configured OAuth client, leave the video in its manual-publish package. The owner must complete YouTube OAuth setup independently and store any token only in Keychain/environment configuration. This repository does not initiate browser login, upload, or publish during normal development or test runs.
+
+## Cloudflare and launchd lifecycle
+
+Create the Cloudflare Tunnel and Access application manually. Use the placeholder config in `backend/ltx_video_agent/deploy/` as a shape only, and point the origin at `http://127.0.0.1:8790`. Restrict Access to the configured owner email. Never commit tunnel credentials, filled config, Access client secrets, certificates, or JWKS.
+
+Copy the launchd example to `~/Library/LaunchAgents/`, replace placeholders outside Git, validate with `plutil -lint`, then `launchctl bootstrap gui/$(id -u)` and `launchctl kickstart -k`. Upgrade/roll back with `bootout` and a replacement/restored virtualenv/plist. Do not delete SQLite state or media during either operation.
+
+## Conditional real LTX smoke procedure
+
+1. Run the diagnostic.
+2. Stop if `render_available` is false. Record the report and resolve prerequisites outside this repository.
+3. Only if it is true, meaning an already-installed authorized runtime/model, MPS, and disk headroom were found, run:
+
+   ```sh
+   backend/ltx_video_agent/.venv/bin/python backend/ltx_video_agent/scripts/smoke_ltx.py --report-only-on-failure
+   ```
+
+4. The smoke render remains local. It must not download artifacts, accept terms, authenticate an account, send Telegram, upload, or publish.

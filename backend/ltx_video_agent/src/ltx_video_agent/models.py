@@ -21,6 +21,7 @@ class Job(BaseModel):
     retry_count: int
     created_at: datetime
     updated_at: datetime
+    lease_expires_at: datetime | None = None
 
 
 class Event(BaseModel):
@@ -53,3 +54,7 @@ class ReviewAction(BaseModel):
 
 class ScenePlanUpdate(BaseModel):
     scene_plan: str = Field(min_length=1, max_length=10000)
+
+
+class DeliveryRequest(BaseModel):
+    visibility: Literal["private", "unlisted"] = "private"

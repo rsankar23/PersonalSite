@@ -39,4 +39,23 @@ class Database:
                   id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES jobs(id), original_name TEXT NOT NULL,
                   content_type TEXT NOT NULL, stored_name TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS job_versions (
+                  id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL REFERENCES jobs(id),
+                  version INTEGER NOT NULL, snapshot TEXT NOT NULL, created_at TEXT NOT NULL,
+                  UNIQUE(job_id, version)
+                );
+                CREATE TABLE IF NOT EXISTS job_scenes (
+                  job_id TEXT NOT NULL REFERENCES jobs(id), scene_index INTEGER NOT NULL,
+                  prompt TEXT NOT NULL, output_name TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','rendering','complete')),
+                  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT,
+                  PRIMARY KEY(job_id, scene_index)
+                );
+                CREATE TABLE IF NOT EXISTS job_deliveries (
+                  id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL REFERENCES jobs(id),
+                  visibility TEXT NOT NULL CHECK(visibility IN ('private','unlisted')), status TEXT NOT NULL,
+                  result TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
             """)
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(jobs)")}
+            if "lease_expires_at" not in columns:
+                connection.execute("ALTER TABLE jobs ADD COLUMN lease_expires_at TEXT")

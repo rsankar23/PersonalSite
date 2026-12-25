@@ -9,13 +9,14 @@ from fastapi.responses import FileResponse
 
 from .auth import AccessVerifier
 from .media import MediaError, ensure_disk_capacity, store_reference_files
-from .models import JobCreate, ReviewAction, ScenePlanUpdate
+from .models import DeliveryRequest, JobCreate, ReviewAction, ScenePlanUpdate
+from .youtube import YouTubeGateway
 from .rate_limit import RateLimiter
 from .repositories import JobRepository
 from .settings import Settings
 
 
-def make_router(settings: Settings, repository: JobRepository, verifier: AccessVerifier, limiter: RateLimiter) -> APIRouter:
+def make_router(settings: Settings, repository: JobRepository, verifier: AccessVerifier, limiter: RateLimiter, youtube: YouTubeGateway | None = None) -> APIRouter:
     router = APIRouter(prefix="/v1")
 
     async def actor(request: Request) -> str:
@@ -84,7 +85,12 @@ def make_router(settings: Settings, repository: JobRepository, verifier: AccessV
     @router.put("/jobs/{job_id}/scene-plan")
     def update_scene_plan(job_id: str, update: ScenePlanUpdate, owner: str = Depends(actor)) -> dict[str, object]:
         job = owned_job(job_id, owner)
-        updated = repository.update_scene_plan(job.id, owner, update.scene_plan)
+        try:
+            updated = repository.update_scene_plan(job.id, owner, update.scene_plan)
+        except ValueError as error:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
+        if not updated:
+            raise HTTPException(status.HTTP_409_CONFLICT, "scene plan cannot be updated in the current state")
         return {"job": updated.model_dump(mode="json")}
 
     @router.post("/jobs/{job_id}/start")
@@ -101,8 +107,37 @@ def make_router(settings: Settings, repository: JobRepository, verifier: AccessV
         try:
             updated = repository.review(job.id, owner, action.action, action.comment)
         except ValueError as error:
-            raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
         return {"job": updated.model_dump(mode="json")}
+
+    @router.get("/jobs/{job_id}/output")
+    def output(job_id: str, owner: str = Depends(actor)) -> Response:
+        job = owned_job(job_id, owner)
+        path = (settings.media_root / str(job.id) / "output.mp4").resolve()
+        if job.status not in {"awaiting_review", "approved"} or not path.is_relative_to(settings.media_root.resolve()) or not path.is_file():
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "output not found")
+        return FileResponse(path, media_type="video/mp4", filename=f"{job.id}.mp4")
+
+    @router.post("/jobs/{job_id}/deliver")
+    def deliver(job_id: str, request: DeliveryRequest, owner: str = Depends(actor)) -> dict[str, object]:
+        job = owned_job(job_id, owner)
+        if job.status != "approved":
+            raise HTTPException(status.HTTP_409_CONFLICT, "job requires explicit web approval before delivery")
+        output_path = settings.media_root / str(job.id) / "output.mp4"
+        package = settings.media_root / str(job.id) / "manual-publish"
+        if not output_path.is_file() or not package.is_dir():
+            raise HTTPException(status.HTTP_409_CONFLICT, "validated output and manual-publish package are required")
+        if youtube is None:
+            repository.record_delivery(job.id, request.visibility, "manual_package", str(package))
+            return {"delivery": "manual_package", "package": str(package)}
+        repository.record_delivery(job.id, request.visibility, "attempted")
+        try:
+            result = youtube.deliver(approved=True, video=output_path, visibility=request.visibility)
+        except Exception as error:
+            repository.record_delivery(job.id, request.visibility, "failed", str(error))
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, "delivery failed; use the manual-publish package") from error
+        repository.record_delivery(job.id, request.visibility, "completed", result)
+        return {"delivery": "completed", "result": result}
 
     @router.get("/assets/{asset_id}")
     def asset(asset_id: str, owner: str = Depends(actor)) -> Response:

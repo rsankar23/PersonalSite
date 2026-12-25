@@ -1,0 +1,118 @@
+"""Single-claim durable local production worker."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from uuid import UUID
+
+from langgraph.checkpoint.sqlite import SqliteSaver
+
+from .ffmpeg import FfmpegAssembler, FfmpegError
+from .graph import build_production_graph
+from .notifiers import TelegramNotifier
+from .repositories import JobRepository
+from .runners import LtxRenderError, LtxRunner, LtxUnavailableError
+
+
+class RetryableRenderError(RuntimeError):
+    """A temporary local render or assembly failure eligible for one retry."""
+
+
+class VideoWorker:
+    def __init__(
+        self, repository: JobRepository, media_root: Path, runner: LtxRunner, assembler: FfmpegAssembler,
+        notifier: TelegramNotifier, workspace_url: str, *, lease_seconds: int = 300,
+    ):
+        self.repository = repository
+        self.media_root = media_root
+        self.runner = runner
+        self.assembler = assembler
+        self.notifier = notifier
+        self.workspace_url = workspace_url.rstrip("/")
+        self.lease_seconds = lease_seconds
+        self._checkpoint_connection = sqlite3.connect(repository.database.path, check_same_thread=False)
+        self._checkpointer = SqliteSaver(self._checkpoint_connection)
+
+    def close(self) -> None:
+        self._checkpoint_connection.close()
+
+    def _scene_plan(self, job_id: UUID, raw: str | None, prompt: str, format: str) -> list[str]:
+        if format == "short":
+            return [prompt]
+        try:
+            scenes = json.loads(raw or "")
+        except json.JSONDecodeError as error:
+            raise ValueError("persisted scene plan is invalid") from error
+        if not isinstance(scenes, list) or not scenes or not all(isinstance(scene, str) and scene.strip() for scene in scenes):
+            raise ValueError("persisted scene plan is invalid")
+        return scenes
+
+    def _process(self, job_id: UUID) -> None:
+        job = self.repository.get_job(job_id)
+        if not job:
+            return
+        scenes = self._scene_plan(job_id, job.scene_plan, job.prompt, job.format)
+        job_dir = self.media_root / str(job.id)
+        output = job_dir / "output.mp4"
+
+        def prepare(state: dict[str, object]) -> dict[str, object]:
+            job_dir.mkdir(parents=True, exist_ok=True)
+            return state
+
+        def render(state: dict[str, object]) -> dict[str, object]:
+            index = int(state.get("scene_index", 0))
+            scene_output = job_dir / f"scene-{index:03d}.mp4"
+            completed = self.repository.completed_scene_names(job.id)
+            if completed.get(index) == scene_output.name and scene_output.is_file() and scene_output.stat().st_size:
+                return state
+            self.repository.scene_started(job.id, index, scenes[index], scene_output.name)
+            try:
+                self.runner.render(job_id=str(job.id), prompt=scenes[index], output_path=scene_output, scene_index=index)
+            except LtxRenderError as error:
+                raise RetryableRenderError(str(error)) from error
+            self.repository.scene_complete(job.id, index)
+            return state
+
+        def assemble(state: dict[str, object]) -> dict[str, object]:
+            scene_paths = [job_dir / f"scene-{index:03d}.mp4" for index in range(len(scenes))]
+            try:
+                self.assembler.assemble(job_id=str(job.id), scene_paths=scene_paths, output_path=output)
+            except FfmpegError as error:
+                raise RetryableRenderError(str(error)) from error
+            self.assembler.manual_package(
+                job_id=str(job.id), output_path=output, scene_plan=job.scene_plan,
+                metadata={"job_id": str(job.id), "prompt": job.prompt, "format": job.format}, media_root=self.media_root,
+            )
+            return state
+
+        def review(state: dict[str, object]) -> dict[str, object]:
+            self.repository.ready_for_review(job.id, "worker")
+            review_url = f"{self.workspace_url}/workspace/youtube?job={job.id}"
+            try:
+                sent = self.notifier.notify_review(job_id=str(job.id), review_url=review_url)
+                self.repository.append_event(job.id, "worker", "review_notification_sent" if sent else "review_notification_disabled")
+            except Exception as error:  # notification never reverses completed local work
+                self.repository.append_event(job.id, "worker", "review_notification_failed", str(error))
+            return state
+
+        graph = build_production_graph(prepare=prepare, render=render, assemble=assemble, review=review, checkpointer=self._checkpointer)
+        graph.invoke(
+            {"format": job.format, "scene_count": len(scenes), "scene_index": 0},
+            config={"configurable": {"thread_id": str(job.id)}},
+        )
+
+    def run_once(self) -> UUID | None:
+        job_id = self.repository.claim_next("worker", self.lease_seconds)
+        if not job_id:
+            return None
+        try:
+            self._process(job_id)
+        except RetryableRenderError as error:
+            if not self.repository.automatic_retry(job_id, "worker", str(error)):
+                self.repository.fail(job_id, "worker", str(error))
+        except LtxUnavailableError as error:
+            self.repository.fail(job_id, "worker", str(error))
+        except Exception as error:
+            self.repository.fail(job_id, "worker", f"unexpected worker failure: {error}")
+        return job_id

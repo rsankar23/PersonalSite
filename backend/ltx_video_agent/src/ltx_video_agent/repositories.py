@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import json
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from .database import Database
@@ -24,18 +25,55 @@ class JobRepository:
     def _event(row: sqlite3.Row) -> Event:
         return Event.model_validate(dict(row))
 
+    @staticmethod
+    def _record_version(connection: sqlite3.Connection, job_id: UUID | str, timestamp: str) -> None:
+        row = connection.execute("SELECT * FROM jobs WHERE id = ?", (str(job_id),)).fetchone()
+        version = connection.execute("SELECT COALESCE(MAX(version), 0) + 1 FROM job_versions WHERE job_id = ?", (str(job_id),)).fetchone()[0]
+        connection.execute(
+            "INSERT INTO job_versions (job_id, version, snapshot, created_at) VALUES (?, ?, ?, ?)",
+            (str(job_id), version, json.dumps(dict(row), sort_keys=True), timestamp),
+        )
+
+    @classmethod
+    def _transition(
+        cls, connection: sqlite3.Connection, job_id: UUID | str, *, actor: str, kind: str,
+        status: str | None = None, stage: str | None = None, comment: str | None = None,
+        retry_count: int | None = None, lease_expires_at: str | None = None,
+    ) -> None:
+        timestamp = now()
+        current = connection.execute("SELECT * FROM jobs WHERE id = ?", (str(job_id),)).fetchone()
+        if not current:
+            raise ValueError("job not found")
+        connection.execute(
+            "UPDATE jobs SET status=?, stage=?, retry_count=?, lease_expires_at=?, updated_at=? WHERE id=?",
+            (
+                status if status is not None else current["status"],
+                stage if stage is not None else current["stage"],
+                retry_count if retry_count is not None else current["retry_count"],
+                lease_expires_at, timestamp, str(job_id),
+            ),
+        )
+        cls._record_version(connection, job_id, timestamp)
+        connection.execute(
+            "INSERT INTO job_events (job_id, actor, kind, comment, created_at) VALUES (?, ?, ?, ?, ?)",
+            (str(job_id), actor, kind, comment, timestamp),
+        )
+
     def create_job(self, owner_email: str, prompt: str, format: str, job_id: UUID | None = None) -> Job:
         job_id, timestamp = job_id or uuid4(), now()
         with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             connection.execute(
-                "INSERT INTO jobs VALUES (?, ?, ?, ?, 'queued', 'intake', NULL, 0, ?, ?)",
+                "INSERT INTO jobs (id, owner_email, prompt, format, status, stage, scene_plan, retry_count, created_at, updated_at, lease_expires_at) VALUES (?, ?, ?, ?, 'queued', 'intake', NULL, 0, ?, ?, NULL)",
                 (str(job_id), owner_email, prompt, format, timestamp, timestamp),
             )
+            self._record_version(connection, job_id, timestamp)
             connection.execute(
                 "INSERT INTO job_events (job_id, actor, kind, comment, created_at) VALUES (?, ?, 'created', NULL, ?)",
                 (str(job_id), owner_email, timestamp),
             )
-        return self.get_job(job_id)
+            connection.execute("COMMIT")
+        return self.get_job(job_id)  # type: ignore[return-value]
 
     def get_job(self, job_id: UUID | str) -> Job | None:
         with self.database.connect() as connection:
@@ -70,57 +108,132 @@ class JobRepository:
             raise ValueError("events are immutable") from error
 
     def update_scene_plan(self, job_id: UUID, actor: str, scene_plan: str) -> Job | None:
+        try:
+            scenes = json.loads(scene_plan)
+        except json.JSONDecodeError as error:
+            raise ValueError("scene plan must be a JSON array of non-empty scene prompts") from error
+        if not isinstance(scenes, list) or not scenes or not all(isinstance(scene, str) and scene.strip() for scene in scenes):
+            raise ValueError("scene plan must be a JSON array of non-empty scene prompts")
         timestamp = now()
         with self.database.connect() as connection:
-            result = connection.execute("UPDATE jobs SET scene_plan=?, stage='scene_plan', updated_at=? WHERE id=?", (scene_plan, timestamp, str(job_id)))
-        if not result.rowcount:
-            return None
-        self.append_event(job_id, actor, "scene_plan_updated")
+            connection.execute("BEGIN IMMEDIATE")
+            result = connection.execute(
+                "UPDATE jobs SET scene_plan=?, stage='scene_plan', updated_at=? WHERE id=? AND status IN ('queued', 'awaiting_review', 'failed', 'cancelled')",
+                (scene_plan, timestamp, str(job_id)),
+            )
+            if not result.rowcount:
+                connection.execute("ROLLBACK")
+                return None
+            self._record_version(connection, job_id, timestamp)
+            connection.execute("INSERT INTO job_events (job_id, actor, kind, comment, created_at) VALUES (?, ?, 'scene_plan_updated', NULL, ?)", (str(job_id), actor, timestamp))
+            connection.execute("COMMIT")
         return self.get_job(job_id)
 
     def start(self, job_id: UUID, actor: str) -> Job | None:
-        timestamp = now()
-        with self.database.connect() as connection:
-            result = connection.execute("UPDATE jobs SET status='queued', stage='scene_plan', updated_at=? WHERE id=? AND status IN ('queued','awaiting_review')", (timestamp, str(job_id)))
-        if not result.rowcount:
+        job = self.get_job(job_id)
+        if not job or (job.format == "long" and not job.scene_plan):
             return None
-        self.append_event(job_id, actor, "started")
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = connection.execute("SELECT status FROM jobs WHERE id = ?", (str(job_id),)).fetchone()
+            if not current or current["status"] not in {"queued", "awaiting_review", "failed", "cancelled"}:
+                connection.execute("ROLLBACK")
+                return None
+            self._transition(connection, job_id, actor=actor, kind="started", status="queued", stage="scene_plan" if job.format == "long" else "render")
+            connection.execute("COMMIT")
         return self.get_job(job_id)
 
     def review(self, job_id: UUID, actor: str, action: str, comment: str | None) -> Job | None:
         job = self.get_job(job_id)
         if not job:
             return None
-        if action == "retry":
-            if job.retry_count >= 1:
-                raise ValueError("only one retry is permitted")
-            status, stage, retries = "queued", "scene_plan", 1
-        elif action == "approve":
-            status, stage, retries = "approved", "complete", job.retry_count
+        if action in {"deny", "retry"} and not (comment and comment.strip()):
+            raise ValueError(f"a comment is required to {action} a job")
+        if action == "approve":
+            if job.status != "awaiting_review":
+                raise ValueError("only a review-ready job can be approved")
+            status, stage = "approved", "complete"
+        elif action == "deny":
+            if job.status != "awaiting_review":
+                raise ValueError("only a review-ready job can be denied")
+            status, stage = "cancelled", "review"
         else:
-            status, stage, retries = "cancelled", "review", job.retry_count
-        with self.database.connect() as connection:
-            connection.execute("UPDATE jobs SET status=?, stage=?, retry_count=?, updated_at=? WHERE id=?", (status, stage, retries, now(), str(job_id)))
-        self.append_event(job_id, actor, action, comment)
-        return self.get_job(job_id)
-
-    def claim_next(self, actor: str) -> UUID | None:
-        """Atomically claim at most one queued job while any job is active."""
+            if job.status not in {"awaiting_review", "failed", "cancelled"}:
+                raise ValueError("only a reviewed or failed job can be retried")
+            status, stage = "queued", "scene_plan" if job.format == "long" else "render"
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            self._transition(connection, job_id, actor=actor, kind=action, status=status, stage=stage, comment=comment)
+            connection.execute("COMMIT")
+        return self.get_job(job_id)
+
+    def claim_next(self, actor: str, lease_seconds: int = 300) -> UUID | None:
+        """Atomically claim one job and safely return expired work to the queue."""
+        timestamp = now()
+        expires = (datetime.now(UTC) + timedelta(seconds=max(1, lease_seconds))).isoformat()
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            expired = connection.execute("SELECT id FROM jobs WHERE status = 'generating' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?", (timestamp,)).fetchall()
+            for row in expired:
+                self._transition(connection, row["id"], actor=actor, kind="lease_recovered", status="queued", stage="render")
             active = connection.execute("SELECT 1 FROM jobs WHERE status = 'generating' LIMIT 1").fetchone()
             if active:
                 connection.execute("COMMIT")
                 return None
-            row = connection.execute("SELECT id FROM jobs WHERE status = 'queued' ORDER BY created_at LIMIT 1").fetchone()
+            row = connection.execute("SELECT id FROM jobs WHERE status = 'queued' AND (format = 'short' OR scene_plan IS NOT NULL) ORDER BY created_at LIMIT 1").fetchone()
             if not row:
                 connection.execute("COMMIT")
                 return None
-            timestamp = now()
-            connection.execute("UPDATE jobs SET status='generating', stage='render', updated_at=? WHERE id=?", (timestamp, row["id"]))
-            connection.execute("INSERT INTO job_events (job_id, actor, kind, comment, created_at) VALUES (?, ?, 'claimed', NULL, ?)", (row["id"], actor, timestamp))
+            self._transition(connection, row["id"], actor=actor, kind="claimed", status="generating", stage="render", lease_expires_at=expires)
             connection.execute("COMMIT")
             return UUID(row["id"])
+
+    def automatic_retry(self, job_id: UUID, actor: str, error: str) -> bool:
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT retry_count FROM jobs WHERE id = ?", (str(job_id),)).fetchone()
+            if not row or row["retry_count"] >= 1:
+                connection.execute("ROLLBACK")
+                return False
+            self._transition(connection, job_id, actor=actor, kind="automatic_retry", status="queued", stage="render", comment=error, retry_count=1)
+            connection.execute("COMMIT")
+        return True
+
+    def fail(self, job_id: UUID, actor: str, error: str) -> None:
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self._transition(connection, job_id, actor=actor, kind="failed", status="failed", stage="failed", comment=error)
+            connection.execute("COMMIT")
+
+    def ready_for_review(self, job_id: UUID, actor: str) -> None:
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self._transition(connection, job_id, actor=actor, kind="review_ready", status="awaiting_review", stage="review")
+            connection.execute("COMMIT")
+
+    def scene_started(self, job_id: UUID, scene_index: int, prompt: str, output_name: str) -> None:
+        timestamp = now()
+        with self.database.connect() as connection:
+            connection.execute("INSERT OR IGNORE INTO job_scenes VALUES (?, ?, ?, ?, 'pending', ?, ?, NULL)", (str(job_id), scene_index, prompt, output_name, timestamp, timestamp))
+            connection.execute("UPDATE job_scenes SET status='rendering', updated_at=? WHERE job_id=? AND scene_index=?", (timestamp, str(job_id), scene_index))
+            connection.execute("INSERT INTO job_events (job_id, actor, kind, comment, created_at) VALUES (?, 'worker', 'scene_started', ?, ?)", (str(job_id), str(scene_index), timestamp))
+
+    def completed_scene_names(self, job_id: UUID) -> dict[int, str]:
+        with self.database.connect() as connection:
+            rows = connection.execute("SELECT scene_index, output_name FROM job_scenes WHERE job_id=? AND status='complete' ORDER BY scene_index", (str(job_id),)).fetchall()
+        return {row["scene_index"]: row["output_name"] for row in rows}
+
+    def scene_complete(self, job_id: UUID, scene_index: int) -> None:
+        timestamp = now()
+        with self.database.connect() as connection:
+            connection.execute("UPDATE job_scenes SET status='complete', updated_at=?, completed_at=? WHERE job_id=? AND scene_index=?", (timestamp, timestamp, str(job_id), scene_index))
+            connection.execute("INSERT INTO job_events (job_id, actor, kind, comment, created_at) VALUES (?, 'worker', 'scene_complete', ?, ?)", (str(job_id), str(scene_index), timestamp))
+
+    def record_delivery(self, job_id: UUID, visibility: str, status: str, result: str | None = None) -> None:
+        timestamp = now()
+        with self.database.connect() as connection:
+            connection.execute("INSERT INTO job_deliveries (job_id, visibility, status, result, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)", (str(job_id), visibility, status, result, timestamp, timestamp))
+            connection.execute("INSERT INTO job_events (job_id, actor, kind, comment, created_at) VALUES (?, 'owner', ?, ?, ?)", (str(job_id), f"delivery_{status}", result, timestamp))
 
     def add_asset(self, asset_id: UUID, job_id: UUID, original_name: str, content_type: str, stored_name: str) -> Asset:
         timestamp = now()
