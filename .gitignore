@@ -49,3 +49,18 @@ backend/**/.env
 
 # Agent pipeline scratch (plans, design reviews, run reports)
 .agents/
+# Local LTX video-agent runtime data and model artifacts
+backend/ltx_video_agent/.venv/
+backend/ltx_video_agent/src/*.egg-info/
+backend/ltx_video_agent/.local/
+backend/ltx_video_agent/state.sqlite3*
+backend/ltx_video_agent/media/
+backend/ltx_video_agent/models/
+backend/ltx_video_agent/runtime/
+backend/ltx_video_agent/diagnostics/
+backend/ltx_video_agent/logs/
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.bin

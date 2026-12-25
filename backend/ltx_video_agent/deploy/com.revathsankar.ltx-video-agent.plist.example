@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.revathsankar.ltx-video-agent</string>
+  <key>ProgramArguments</key><array>
+    <string>__SERVICE_DIRECTORY__/.venv/bin/ltx-video-agent</string>
+  </array>
+  <key>WorkingDirectory</key><string>__SERVICE_DIRECTORY__</string>
+  <key>EnvironmentVariables</key><dict>
+    <key>LTX_VIDEO_ALLOWED_ORIGIN</key><string>__ALLOWED_ORIGIN__</string>
+    <key>LTX_VIDEO_ACCESS_AUDIENCE</key><string>__ACCESS_AUDIENCE__</string>
+    <key>LTX_VIDEO_ACCESS_EMAIL</key><string>__ACCESS_EMAIL__</string>
+  </dict>
+  <key>StandardOutPath</key><string>__LOG_DIRECTORY__/ltx-video-agent.out.log</string>
+  <key>StandardErrorPath</key><string>__LOG_DIRECTORY__/ltx-video-agent.err.log</string>
+  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+</dict></plist>
