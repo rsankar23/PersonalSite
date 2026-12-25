@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../data/video_production.dart';
 import '../data/video_production_client.dart';
@@ -23,6 +24,8 @@ class _YoutubePageState extends State<YoutubePage> {
   VideoFormat _format = VideoFormat.short;
   List<VideoReference> _references = const [];
   List<VideoJob> _jobs = const [];
+  Map<String, VideoJobDetail> _details = const {};
+  Map<String, List<VideoJobEvent>> _histories = const {};
   VideoAgentHealth? _health;
   String? _error;
   bool _loading = true;
@@ -56,14 +59,20 @@ class _YoutubePageState extends State<YoutubePage> {
       _error = null;
     });
     try {
-      final values = await Future.wait([
-        widget.service.health(),
-        widget.service.listJobs(),
-      ]);
+      final health = await widget.service.health();
+      final jobs = await widget.service.listJobs();
+      final details = <String, VideoJobDetail>{};
+      final histories = <String, List<VideoJobEvent>>{};
+      for (final job in jobs) {
+        details[job.id] = await widget.service.jobDetail(job.id);
+        histories[job.id] = await widget.service.history(job.id);
+      }
       if (mounted) {
         setState(() {
-          _health = values[0] as VideoAgentHealth;
-          _jobs = values[1] as List<VideoJob>;
+          _health = health;
+          _jobs = jobs;
+          _details = details;
+          _histories = histories;
           _loading = false;
         });
       }
@@ -234,8 +243,11 @@ class _YoutubePageState extends State<YoutubePage> {
             for (final job in _jobs) ...[
               _JobCard(
                 job: job,
+                detail: _details[job.id],
+                history: _histories[job.id] ?? const [],
                 scenePlan: _scenePlan,
                 busy: _submitting,
+                service: widget.service,
                 onStart: _saveAndStart,
                 onReview: _review,
               ),
@@ -381,14 +393,20 @@ class _CreateJobCard extends StatelessWidget {
 class _JobCard extends StatelessWidget {
   const _JobCard({
     required this.job,
+    required this.detail,
+    required this.history,
     required this.scenePlan,
     required this.busy,
+    required this.service,
     required this.onStart,
     required this.onReview,
   });
   final VideoJob job;
+  final VideoJobDetail? detail;
+  final List<VideoJobEvent> history;
   final TextEditingController scenePlan;
   final bool busy;
+  final VideoProductionService service;
   final Future<void> Function(VideoJob) onStart;
   final Future<void> Function(VideoJob, VideoReviewAction, String?) onReview;
 
@@ -441,7 +459,52 @@ class _JobCard extends StatelessWidget {
               onPressed: busy ? null : () => onStart(job),
             ),
           ],
-          if (reviewable) ...[
+          if (detail != null) ...[
+            const SizedBox(height: 14),
+            const FieldLabel('Authenticated review media'),
+            if (detail!.outputAvailable)
+              WsButton(
+                'Open generated output',
+                icon: Icons.play_circle_outline,
+                onPressed: () => launchUrl(service.outputUri(job.id)),
+              )
+            else
+              Text(
+                'No generated output is available for this persisted stage.',
+                style: AppText.sans(11, color: AppColors.muted),
+              ),
+            if (detail!.assets.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              for (final asset in detail!.assets)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: WsButton(
+                    'Open reference: ${asset.originalName}',
+                    icon: Icons.image_outlined,
+                    onPressed: () => launchUrl(service.assetUri(asset.id)),
+                  ),
+                ),
+            ],
+            const SizedBox(height: 12),
+            const FieldLabel('Immutable history'),
+            if (history.isEmpty)
+              Text(
+                'No persisted events are available.',
+                style: AppText.sans(11, color: AppColors.muted),
+              )
+            else
+              for (final event in history)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 5),
+                  child: Text(
+                    event.comment == null || event.comment!.isEmpty
+                        ? '${event.createdAt.toLocal()} · ${event.kind}'
+                        : '${event.createdAt.toLocal()} · ${event.kind}: ${event.comment}',
+                    style: AppText.sans(11, color: AppColors.muted),
+                  ),
+                ),
+          ],
+          if (reviewable && detail != null) ...[
             const SizedBox(height: 14),
             const InfoBar(
               'Review assets are served only through the authenticated local service. Approve, deny, or manually retry with a recorded comment.',
@@ -595,6 +658,14 @@ class _UnavailableVideoService implements VideoProductionService {
   Future<VideoAgentHealth> health() => _client.health();
   @override
   Future<List<VideoJob>> listJobs() => _client.listJobs();
+  @override
+  Future<VideoJobDetail> jobDetail(String id) => _client.jobDetail(id);
+  @override
+  Future<List<VideoJobEvent>> history(String id) => _client.history(id);
+  @override
+  Uri outputUri(String id) => _client.outputUri(id);
+  @override
+  Uri assetUri(String id) => _client.assetUri(id);
   @override
   Future<VideoJob> createJob({
     required String prompt,

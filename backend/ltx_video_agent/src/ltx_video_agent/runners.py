@@ -16,11 +16,20 @@ class LtxRenderError(RuntimeError):
 
 
 class LtxRunner:
-    def __init__(self, *, runtime_path: Path | None, model_path: Path | None, run: Callable[[list[str]], int] | None = None, validate: Callable[[Path], bool] | None = None):
+    def __init__(
+        self,
+        *,
+        runtime_path: Path | None,
+        model_path: Path | None,
+        run: Callable[[list[str]], int] | None = None,
+        validate: Callable[[Path], bool] | None = None,
+        readiness: Callable[[], tuple[str, ...]] | None = None,
+    ):
         self.runtime_path = runtime_path
         self.model_path = model_path
         self._run = run or self._subprocess_run
         self._validate = validate or self._validate_video
+        self._readiness = readiness
 
     @staticmethod
     def _subprocess_run(arguments: list[str]) -> int:
@@ -36,6 +45,10 @@ class LtxRunner:
         return result.returncode == 0 and result.stdout.startswith("duration=")
 
     def render(self, *, job_id: str, prompt: str, output_path: Path, references: Iterable[Path] = (), scene_index: int | None = None) -> Path:
+        if self._readiness:
+            limitations = self._readiness()
+            if limitations:
+                raise LtxUnavailableError("render prerequisites are unavailable: " + " ".join(limitations))
         if not self.runtime_path or not self.runtime_path.is_file() or not self.model_path or not self.model_path.exists():
             raise LtxUnavailableError("configured local LTX runtime and model artifacts are required")
         output_path.parent.mkdir(parents=True, exist_ok=True)

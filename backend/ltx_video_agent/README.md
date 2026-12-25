@@ -20,7 +20,7 @@ Cloudflare Access JWKS is required. Prefer Keychain account `access_jwks_json` i
 
 ## Job workflow and recovery
 
-The worker uses a LangGraph `StateGraph` with a SQLite checkpointer in the same data root as service state. It claims exactly one queued job transactionally and records every job transition and version before rendering, assembly, notification, or delivery.
+The worker is supervised in the same loopback service process and starts with the FastAPI lifespan. It safely stops before the process exits. Health reports actual worker supervision and render-prerequisite state; `ready` requires both. The worker uses a LangGraph `StateGraph` with a SQLite checkpointer in the same data root as service state. It claims exactly one queued job transactionally and records every job transition and version before rendering, assembly, notification, or delivery. If authorization, runtime/model, MPS, or disk-reserve prerequisites are absent, it records the durable failed reason rather than invoking the runtime.
 
 - A short job renders one clip, validates/assembles it, creates a manual-publish package, and enters `awaiting_review`.
 - A long job remains unclaimable until its owner saves an editable JSON array scene plan and starts it. Scenes render in persisted serial order. A restart resumes completed scene records rather than generating them again.

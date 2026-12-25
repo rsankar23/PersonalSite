@@ -41,7 +41,7 @@ The process refuses all bind hosts except `127.0.0.1`. It validates Access JWT e
 
 A short job renders one clip. A long job stays unclaimable until the owner saves an editable JSON array of non-empty scene prompts and starts it. The worker stores each long-form scene checkpoint and renders serially. It assembles only validated scene outputs.
 
-SQLite has one transactional active claim. A worker lease that expires is recovered to the queue. The first retryable renderer or FFmpeg failure receives one automatic retry. The second retryable failure is terminal until the owner submits a non-empty comment with a manual retry. Denials also require a comment. Job events and job-version snapshots remain append-only; operators must not alter the SQLite database directly.
+The service supervises its one worker in-process for its full loopback-service lifetime and safely stops it at shutdown. Health reports the live worker and render-readiness state. SQLite has one transactional active claim. A worker lease that expires is recovered to the queue. If authorization, runtime/model, MPS, or disk reserve is unavailable, the claimed job gets a durable failed reason without invoking LTX. The first retryable renderer or FFmpeg failure receives one automatic retry. The second retryable failure is terminal until the owner submits a non-empty comment with a manual retry. Denials also require a comment. Job events and job-version snapshots remain append-only; operators must not alter the SQLite database directly.
 
 Every successful render retains `media/<job UUID>/manual-publish/` with `video.mp4`, `scene-plan.json`, `metadata.json`, and `checksums.sha256`. This package is the default delivery path.
 

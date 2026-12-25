@@ -241,6 +241,13 @@ class JobRepository:
             connection.execute("INSERT INTO assets VALUES (?, ?, ?, ?, ?, ?)", (str(asset_id), str(job_id), original_name, content_type, stored_name, timestamp))
         return Asset(id=asset_id, job_id=job_id, original_name=original_name, content_type=content_type, stored_name=stored_name, created_at=timestamp)
 
+    def list_assets(self, job_id: UUID | str) -> list[Asset]:
+        with self.database.connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM assets WHERE job_id=? ORDER BY created_at, id", (str(job_id),)
+            ).fetchall()
+        return [Asset.model_validate(dict(row)) for row in rows]
+
     def get_asset(self, asset_id: UUID) -> Asset | None:
         with self.database.connect() as connection:
             row = connection.execute("SELECT * FROM assets WHERE id=?", (str(asset_id),)).fetchone()

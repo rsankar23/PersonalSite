@@ -1,6 +1,7 @@
 """Versioned HTTP contract. Routes only record truthful durable state; no renderer runs here."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -16,7 +17,14 @@ from .repositories import JobRepository
 from .settings import Settings
 
 
-def make_router(settings: Settings, repository: JobRepository, verifier: AccessVerifier, limiter: RateLimiter, youtube: YouTubeGateway | None = None) -> APIRouter:
+def make_router(
+    settings: Settings,
+    repository: JobRepository,
+    verifier: AccessVerifier,
+    limiter: RateLimiter,
+    youtube: YouTubeGateway | None = None,
+    health_provider: Callable[[], dict[str, object]] | None = None,
+) -> APIRouter:
     router = APIRouter(prefix="/v1")
 
     async def actor(request: Request) -> str:
@@ -36,7 +44,12 @@ def make_router(settings: Settings, repository: JobRepository, verifier: AccessV
 
     @router.get("/health")
     def health(owner: str = Depends(actor)) -> dict[str, object]:
-        return {"status": "ready", "configuration": {"loopback_only": True, "renderer_available": False}, "actor": owner}
+        payload = health_provider() if health_provider else {
+            "status": "ready",
+            "configuration": {"loopback_only": True, "renderer_available": False},
+        }
+        payload["actor"] = owner
+        return payload
 
     @router.get("/configuration")
     def configuration(_: str = Depends(actor)) -> dict[str, object]:
@@ -75,7 +88,18 @@ def make_router(settings: Settings, repository: JobRepository, verifier: AccessV
 
     @router.get("/jobs/{job_id}")
     def get_job(job_id: str, owner: str = Depends(actor)) -> dict[str, object]:
-        return {"job": owned_job(job_id, owner).model_dump(mode="json")}
+        job = owned_job(job_id, owner)
+        output_path = (settings.media_root / str(job.id) / "output.mp4").resolve()
+        output_available = (
+            job.status in {"awaiting_review", "approved"}
+            and output_path.is_relative_to(settings.media_root.resolve())
+            and output_path.is_file()
+        )
+        return {
+            "job": job.model_dump(mode="json"),
+            "assets": [asset.model_dump(mode="json") for asset in repository.list_assets(job.id)],
+            "output_available": output_available,
+        }
 
     @router.get("/jobs/{job_id}/history")
     def history(job_id: str, owner: str = Depends(actor)) -> dict[str, object]:

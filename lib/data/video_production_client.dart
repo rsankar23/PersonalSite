@@ -83,6 +83,62 @@ class HttpVideoProductionClient implements VideoProductionService {
   }
 
   @override
+  Future<VideoJobDetail> jobDetail(String id) async {
+    final body = await _object('GET', '/v1/jobs/${Uri.encodeComponent(id)}');
+    final job = _job(body);
+    final assets = body['assets'];
+    final outputAvailable = body['output_available'];
+    if (assets is! List || outputAvailable is! bool) {
+      throw const VideoProductionException(
+        'Unexpected response (HTTP 200).',
+        status: 200,
+      );
+    }
+    try {
+      return VideoJobDetail(
+        job: job,
+        assets: assets
+            .map((value) => VideoAsset.fromJson((value as Map).cast<String, dynamic>()))
+            .toList(),
+        outputAvailable: outputAvailable,
+      );
+    } catch (_) {
+      throw const VideoProductionException(
+        'Unexpected response (HTTP 200).',
+        status: 200,
+      );
+    }
+  }
+
+  @override
+  Future<List<VideoJobEvent>> history(String id) async {
+    final body = await _object('GET', '/v1/jobs/${Uri.encodeComponent(id)}/history');
+    final events = body['events'];
+    if (events is! List) {
+      throw const VideoProductionException(
+        'Unexpected response (HTTP 200).',
+        status: 200,
+      );
+    }
+    try {
+      return events
+          .map((value) => VideoJobEvent.fromJson((value as Map).cast<String, dynamic>()))
+          .toList();
+    } catch (_) {
+      throw const VideoProductionException(
+        'Unexpected response (HTTP 200).',
+        status: 200,
+      );
+    }
+  }
+
+  @override
+  Uri outputUri(String id) => _uri('/v1/jobs/${Uri.encodeComponent(id)}/output');
+
+  @override
+  Uri assetUri(String id) => _uri('/v1/assets/${Uri.encodeComponent(id)}');
+
+  @override
   Future<VideoJob> createJob({
     required String prompt,
     required VideoFormat format,

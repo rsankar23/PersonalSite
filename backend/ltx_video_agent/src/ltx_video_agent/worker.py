@@ -25,7 +25,7 @@ class VideoWorker:
         notifier: TelegramNotifier, workspace_url: str, *, lease_seconds: int = 300,
     ):
         self.repository = repository
-        self.media_root = media_root
+        self.media_root = media_root.resolve()
         self.runner = runner
         self.assembler = assembler
         self.notifier = notifier
@@ -48,12 +48,24 @@ class VideoWorker:
             raise ValueError("persisted scene plan is invalid")
         return scenes
 
+    def _references(self, job_id: UUID) -> list[Path]:
+        references: list[Path] = []
+        for asset in self.repository.list_assets(job_id):
+            path = (self.media_root / str(job_id) / asset.stored_name).resolve()
+            if not path.is_relative_to(self.media_root) or not path.is_file():
+                raise LtxUnavailableError("stored reference media is unavailable or outside the configured media root")
+            references.append(path)
+        return references
+
     def _process(self, job_id: UUID) -> None:
         job = self.repository.get_job(job_id)
         if not job:
             return
         scenes = self._scene_plan(job_id, job.scene_plan, job.prompt, job.format)
-        job_dir = self.media_root / str(job.id)
+        references = self._references(job.id)
+        job_dir = (self.media_root / str(job.id)).resolve()
+        if not job_dir.is_relative_to(self.media_root):
+            raise LtxUnavailableError("invalid job media location")
         output = job_dir / "output.mp4"
 
         def prepare(state: dict[str, object]) -> dict[str, object]:
@@ -68,7 +80,10 @@ class VideoWorker:
                 return state
             self.repository.scene_started(job.id, index, scenes[index], scene_output.name)
             try:
-                self.runner.render(job_id=str(job.id), prompt=scenes[index], output_path=scene_output, scene_index=index)
+                self.runner.render(
+                    job_id=str(job.id), prompt=scenes[index], output_path=scene_output,
+                    references=references, scene_index=index,
+                )
             except LtxRenderError as error:
                 raise RetryableRenderError(str(error)) from error
             self.repository.scene_complete(job.id, index)

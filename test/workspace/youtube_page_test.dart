@@ -41,6 +41,27 @@ class FakeVideoService implements VideoProductionService {
   }
 
   @override
+  Future<VideoJobDetail> jobDetail(String id) async {
+    final job = _jobs.firstWhere((value) => value.id == id);
+    return VideoJobDetail(job: job, assets: const [], outputAvailable: false);
+  }
+
+  @override
+  Future<List<VideoJobEvent>> history(String id) async => [
+    VideoJobEvent(
+      kind: 'created',
+      comment: 'Initial review context',
+      createdAt: DateTime(2026, 10, 19),
+    ),
+  ];
+
+  @override
+  Uri outputUri(String id) => Uri.parse('https://video.example/output/$id');
+
+  @override
+  Uri assetUri(String id) => Uri.parse('https://video.example/assets/$id');
+
+  @override
   Future<VideoJob> createJob({
     required String prompt,
     required VideoFormat format,

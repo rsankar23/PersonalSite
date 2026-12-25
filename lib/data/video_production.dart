@@ -112,6 +112,34 @@ class VideoJobEvent {
   }
 }
 
+class VideoAsset {
+  const VideoAsset({
+    required this.id,
+    required this.originalName,
+    required this.contentType,
+  });
+  final String id;
+  final String originalName;
+  final String contentType;
+
+  factory VideoAsset.fromJson(Map<String, dynamic> json) => VideoAsset(
+    id: _required(json, 'id'),
+    originalName: _required(json, 'original_name'),
+    contentType: _required(json, 'content_type'),
+  );
+}
+
+class VideoJobDetail {
+  const VideoJobDetail({
+    required this.job,
+    required this.assets,
+    required this.outputAvailable,
+  });
+  final VideoJob job;
+  final List<VideoAsset> assets;
+  final bool outputAvailable;
+}
+
 class VideoAgentHealth {
   const VideoAgentHealth({
     required this.ready,
@@ -163,6 +191,10 @@ abstract interface class VideoProductionService {
   bool get configured;
   Future<VideoAgentHealth> health();
   Future<List<VideoJob>> listJobs();
+  Future<VideoJobDetail> jobDetail(String id);
+  Future<List<VideoJobEvent>> history(String id);
+  Uri outputUri(String id);
+  Uri assetUri(String id);
   Future<VideoJob> createJob({
     required String prompt,
     required VideoFormat format,

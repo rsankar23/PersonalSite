@@ -46,3 +46,11 @@ def test_body_and_rate_limits_and_uuid_paths(tmp_path: Path) -> None:
     assert client.get("/v1/jobs/not-a-uuid", headers=headers).status_code == 404
     assert client.get("/v1/health", headers=headers).status_code == 200
     assert client.get("/v1/health", headers=headers).status_code == 429
+
+
+def test_headerless_request_body_is_limited(tmp_path: Path) -> None:
+    client, headers = app_and_token(tmp_path)
+    request = client.build_request("POST", "/v1/jobs", content=b"x" * 129, headers=headers)
+    request.headers.pop("content-length", None)
+    response = client.send(request)
+    assert response.status_code == 413

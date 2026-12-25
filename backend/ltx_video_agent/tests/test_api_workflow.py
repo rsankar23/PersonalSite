@@ -23,7 +23,9 @@ def client_and_headers(tmp_path: Path):
 
 def test_long_scene_plan_start_review_validation_and_history(tmp_path: Path) -> None:
     client, headers = client_and_headers(tmp_path)
-    created = client.post("/v1/jobs", data={"prompt": "long form", "format": "long"}, headers=headers).json()["job"]
+    response = client.post("/v1/jobs", data={"prompt": "long form", "format": "long"}, headers=headers)
+    assert response.status_code == 201, response.text
+    created = response.json()["job"]
     job_id = created["id"]
     assert client.post(f"/v1/jobs/{job_id}/start", headers=headers).status_code == 409
     plan = client.put(f"/v1/jobs/{job_id}/scene-plan", json={"scene_plan": '["first", "second"]'}, headers=headers)

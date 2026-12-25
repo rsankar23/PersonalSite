@@ -9,9 +9,11 @@ class FakeRunner:
     def __init__(self, failures: int = 0):
         self.failures = failures
         self.calls: list[str] = []
+        self.references: list[list[Path]] = []
 
     def render(self, *, job_id, prompt, output_path, references=(), scene_index=None):
         self.calls.append(str(job_id))
+        self.references.append(list(references))
         if len(self.calls) <= self.failures:
             raise RetryableRenderError("temporary local runtime failure")
         output_path.write_bytes(b"video")
@@ -108,3 +110,20 @@ def test_second_retryable_failure_is_terminal_until_commented_manual_retry(tmp_p
     result = repository.review(job.id, "owner@example.com", "retry", "Please use a warmer tone")
     assert result.status == "queued"
     assert result.retry_count == 1
+
+
+def test_worker_passes_owned_reference_media_to_renderer(tmp_path: Path) -> None:
+    repository = store(tmp_path)
+    job = repository.create_job("owner@example.com", "prompt with reference", "short")
+    media_root = tmp_path / "media"
+    reference = media_root / str(job.id) / "reference.png"
+    reference.parent.mkdir(parents=True)
+    reference.write_bytes(b"image")
+    from uuid import uuid4
+
+    repository.add_asset(uuid4(), job.id, "reference.png", "image/png", reference.name)
+    runner = FakeRunner()
+    worker = VideoWorker(repository, media_root, runner, FakeAssembler(), FakeNotifier(), "https://workspace.example")
+
+    assert worker.run_once() == job.id
+    assert runner.references == [[reference.resolve()]]
