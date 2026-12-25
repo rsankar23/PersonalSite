@@ -119,13 +119,6 @@ class Activity {
   final String time;
 }
 
-class Brief {
-  Brief(this.title, this.meta, this.status);
-  String title;
-  String meta;
-  String status;
-}
-
 class MediumRun {
   MediumRun(this.draftId);
   final String draftId;
@@ -133,8 +126,6 @@ class MediumRun {
   int seconds = 0;
   double get progress => stage / 5;
 }
-
-enum YtRunPhase { idle, running, failed, succeeded }
 
 // -------------------------------------------------------------------- state
 
@@ -199,8 +190,6 @@ class WorkspaceState extends ChangeNotifier {
     loading = false;
     _loadingTimer?.cancel();
     cancelMediumRun(log: false);
-    _ytTimer?.cancel();
-    ytPhase = YtRunPhase.idle;
     notifyListeners();
   }
 
@@ -395,97 +384,14 @@ class WorkspaceState extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---------------------------------------------------------------- youtube
-
-  final List<Brief> topics = [];
-  final List<Brief> scripts = [];
-  String videoVersion = 'v1';
-  bool videoApproved = false;
-  YtRunPhase ytPhase = YtRunPhase.idle;
-  double ytProgress = 0;
-  int _ytAttempts = 0;
-  Timer? _ytTimer;
-
-  bool get videoAwaitingApproval => !videoApproved;
-
-  int get videoCount =>
-      topics.length + scripts.length + 1; // +1 for the approval item
-
-  void approveVideo() {
-    videoApproved = true;
-    _log(ActivityKind.video, 'Video approved',
-        'From prompt to pipeline · moved to ready queue');
-    notifyListeners();
-  }
-
-  void requestVideoChanges() {
-    videoApproved = false;
-    if (scripts.isNotEmpty) scripts.first.status = 'Changes requested';
-    _log(ActivityKind.person, 'Revath requested video changes',
-        'From prompt to pipeline');
-    notifyListeners();
-  }
-
-  void addTopic(String title) {
-    topics.add(Brief(title, 'Research brief · YouTube agent', 'Researching'));
-    _log(ActivityKind.video, 'New video brief added', title);
-    notifyListeners();
-  }
-
-  void startYtRun() {
-    if (ytPhase == YtRunPhase.running) return;
-    // A fresh simulation always fails once first, then recovers on retry.
-    ytPhase = YtRunPhase.running;
-    ytProgress = 0;
-    _ytAttempts = 0;
-    _runYtTimer();
-    notifyListeners();
-  }
-
-  void retryYtRun() {
-    ytPhase = YtRunPhase.running;
-    _runYtTimer();
-    notifyListeners();
-  }
-
-  void _runYtTimer() {
-    _ytTimer?.cancel();
-    final failAt = _ytAttempts == 0 ? 62.0 : 100.0;
-    _ytTimer = Timer.periodic(const Duration(milliseconds: 400), (t) {
-      ytProgress = (ytProgress + 5).clamp(0, failAt).toDouble();
-      if (ytProgress >= failAt) {
-        t.cancel();
-        _ytAttempts++;
-        if (failAt < 100) {
-          ytPhase = YtRunPhase.failed;
-          _log(ActivityKind.video, 'Simulated preview failed',
-              'Missing demo visual · retry available');
-        } else {
-          ytPhase = YtRunPhase.succeeded;
-          videoVersion = 'v2';
-          videoApproved = false;
-          _log(ActivityKind.video, 'Preview v2 assembled',
-              'From prompt to pipeline · awaiting approval');
-        }
-      }
-      notifyListeners();
-    });
-  }
-
-  void dismissYtRun() {
-    ytPhase = YtRunPhase.idle;
-    ytProgress = 0;
-    notifyListeners();
-  }
-
   // --------------------------------------------------------------- derived
 
   int get itemsInProgress =>
-      drafts.where((d) => d.stage != DraftStage.approved).length + videoCount;
+      drafts.where((d) => d.stage != DraftStage.approved).length;
 
   int get reviewDrafts => countStage(DraftStage.review);
 
-  int get awaitingReview => reviewDrafts + (videoAwaitingApproval ? 1 : 0);
+  int get awaitingReview => reviewDrafts;
 
   // ------------------------------------------------------------------- seed
 
@@ -504,16 +410,6 @@ class WorkspaceState extends ChangeNotifier {
         priority: Priority.high,
         due: at(19, 14),
         draftId: 'd1',
-      ),
-      Task(
-        id: 't2',
-        title: 'Approve final video preview',
-        linked: 'YouTube · From prompt to pipeline',
-        description:
-            'Review the script, sources and final video before moving this sample to the ready queue.',
-        assignee: Assignee.owner,
-        priority: Priority.high,
-        due: at(19, 16),
       ),
       Task(
         id: 't3',
@@ -634,18 +530,11 @@ class WorkspaceState extends ChangeNotifier {
     ]);
     selectedDraftId = 'd1';
 
-    topics.add(Brief('When should an agent ask for help?', 'Research brief · YouTube agent', 'Researching'));
-    scripts.add(Brief('Evaluating an AI agent', 'Script · 1,050 words · YouTube agent', 'Changes requested'));
-
     activity.addAll(const [
       Activity(ActivityKind.draft, 'Medium draft moved to review',
           'Evaluating a RAG pipeline · sources attached', '10:42'),
-      Activity(ActivityKind.video, 'Video render prepared for approval',
-          'From prompt to pipeline · 06:24 preview', '10:15'),
       Activity(ActivityKind.task, 'Research task assigned to Medium agent',
           'Collect references for model evaluation', '09:30'),
-      Activity(ActivityKind.person, 'Revath requested script revisions',
-          'Add an example and clarify limitations', '09:05'),
     ]);
   }
 
@@ -653,7 +542,6 @@ class WorkspaceState extends ChangeNotifier {
   void dispose() {
     _loadingTimer?.cancel();
     _mediumTimer?.cancel();
-    _ytTimer?.cancel();
     super.dispose();
   }
 }

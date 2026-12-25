@@ -1,5 +1,17 @@
 # LTX video-agent operator runbook
 
+## Flutter workspace build
+
+The hosted workspace needs only the Cloudflare Access-protected service URL. It must not contain an Access service token, Telegram token, YouTube OAuth value, API key, or any other credential.
+
+```sh
+flutter build web --release --base-href "/PersonalSite/" \
+  --dart-define=MEDIUM_AGENT_URL= \
+  --dart-define=LTX_VIDEO_AGENT_URL=https://video-agent.example.com
+```
+
+Set `LTX_VIDEO_AGENT_URL` as a GitHub Actions repository variable when deploying GitHub Pages. An empty value builds the workspace with the explicit unavailable-service state.
+
 ## Preconditions and diagnostics
 
 The service is a Mac-local process. Keep its data in `~/Library/Application Support/LTXVideoAgent` or another private local directory. It requires Python 3.13, `ffmpeg`, `ffprobe`, Cloudflare Access JWKS, disk space beyond the configured reserve, and a deliberately installed LTX runtime/model for rendering.

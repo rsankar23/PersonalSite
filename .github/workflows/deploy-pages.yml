@@ -36,11 +36,14 @@ jobs:
       # Set the repository variable MEDIUM_AGENT_URL (Settings > Secrets and variables > Actions >
       # Variables) to the deployed backend API URL to enable the Publications tab. It is public by design:
       # it is compiled into the site. Never put the API key here.
+      # LTX_VIDEO_AGENT_URL is public by design and must point to a Cloudflare Access-protected URL.
+      # Never place an Access service token, OAuth secret, Telegram token, or API key in a dart define.
       - name: Build web
         run: >
           flutter build web --release
           --base-href "/${{ github.event.repository.name }}/"
           --dart-define=MEDIUM_AGENT_URL=${{ vars.MEDIUM_AGENT_URL }}
+          --dart-define=LTX_VIDEO_AGENT_URL=${{ vars.LTX_VIDEO_AGENT_URL }}
 
       - uses: actions/upload-pages-artifact@v5
         with:

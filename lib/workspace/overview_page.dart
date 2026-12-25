@@ -268,9 +268,9 @@ class _Agents extends StatelessWidget {
     final youtube = _AgentCard(
       icon: Icons.movie_outlined,
       title: 'YouTube automation',
-      blurb: 'From topic research to scripts and review-ready video.',
-      count: '${state.videoCount} videos',
-      review: state.videoAwaitingApproval ? 1 : 0,
+      blurb: 'Manage durable local video jobs and review decisions.',
+      count: 'Local service',
+      review: 0,
       loading: loading,
       onManage: () => goTo(context, Routes.youtube),
     );
@@ -504,18 +504,13 @@ class _ReviewInbox extends StatelessWidget {
             goTo(context, Routes.medium);
           }
         ),
-      if (state.videoAwaitingApproval)
-        ('VIDEO · YOUTUBE', 'From prompt to pipeline',
-            () => goTo(context, Routes.youtube)),
-    ];
+      ];
 
     const words = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'];
     String word(int n) => n < words.length ? words[n] : '$n';
     final articles = state.reviewDrafts;
-    final videos = state.videoAwaitingApproval ? 1 : 0;
     final parts = <String>[
       if (articles > 0) '${word(articles)} ${articles == 1 ? 'article' : 'articles'}',
-      if (videos > 0) '${articles > 0 ? 'one' : 'One'} video',
     ];
     final blurb = items.isEmpty
         ? 'Nothing is waiting for your decision.'
