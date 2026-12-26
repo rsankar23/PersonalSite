@@ -39,18 +39,19 @@ class JobRepository:
         cls, connection: sqlite3.Connection, job_id: UUID | str, *, actor: str, kind: str,
         status: str | None = None, stage: str | None = None, comment: str | None = None,
         retry_count: int | None = None, lease_expires_at: str | None = None,
+        lease_owner: str | None = None,
     ) -> None:
         timestamp = now()
         current = connection.execute("SELECT * FROM jobs WHERE id = ?", (str(job_id),)).fetchone()
         if not current:
             raise ValueError("job not found")
         connection.execute(
-            "UPDATE jobs SET status=?, stage=?, retry_count=?, lease_expires_at=?, updated_at=? WHERE id=?",
+            "UPDATE jobs SET status=?, stage=?, retry_count=?, lease_expires_at=?, lease_owner=?, updated_at=? WHERE id=?",
             (
                 status if status is not None else current["status"],
                 stage if stage is not None else current["stage"],
                 retry_count if retry_count is not None else current["retry_count"],
-                lease_expires_at, timestamp, str(job_id),
+                lease_expires_at, lease_owner, timestamp, str(job_id),
             ),
         )
         cls._record_version(connection, job_id, timestamp)
@@ -142,7 +143,7 @@ class JobRepository:
             if not current or current["format"] != "long" or not current["scene_plan"] or current["status"] != "queued":
                 connection.execute("ROLLBACK")
                 return None
-            self._transition(connection, job_id, actor=actor, kind="started", status="queued", stage="scene_plan")
+            self._transition(connection, job_id, actor=actor, kind="started", status="queued", stage="render")
             connection.execute("COMMIT")
         return self.get_job(job_id)
 
@@ -163,7 +164,7 @@ class JobRepository:
         else:
             if job.status not in {"awaiting_review", "failed", "cancelled"}:
                 raise ValueError("only a reviewed or failed job can be retried")
-            status, stage = "queued", "scene_plan" if job.format == "long" else "render"
+            status, stage = "queued", "render"
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             if action == "retry":
@@ -175,7 +176,7 @@ class JobRepository:
                 )
                 next_attempt = current["attempt"] + 1
                 connection.execute(
-                    "UPDATE jobs SET attempt=?, status=?, stage=?, lease_expires_at=NULL, updated_at=? WHERE id=?",
+                    "UPDATE jobs SET attempt=?, status=?, stage=?, lease_expires_at=NULL, lease_owner=NULL, updated_at=? WHERE id=?",
                     (next_attempt, status, stage, timestamp, str(job_id)),
                 )
                 connection.execute("INSERT INTO job_attempts (job_id, attempt, created_at) VALUES (?, ?, ?)", (str(job_id), next_attempt, timestamp))
@@ -189,10 +190,11 @@ class JobRepository:
             connection.execute("COMMIT")
         return self.get_job(job_id)
 
-    def claim_next(self, actor: str, lease_seconds: int = 300) -> UUID | None:
-        """Atomically claim one job and safely return expired work to the queue."""
+    def claim_next(self, actor: str, lease_seconds: int = 300, *, lease_owner: str | None = None) -> UUID | None:
+        """Atomically claim one eligible job and recover only abandoned claims."""
         timestamp = now()
         expires = (datetime.now(UTC) + timedelta(seconds=max(1, lease_seconds))).isoformat()
+        owner = lease_owner or actor
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             expired = connection.execute("SELECT id FROM jobs WHERE status = 'generating' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?", (timestamp,)).fetchall()
@@ -202,60 +204,113 @@ class JobRepository:
             if active:
                 connection.execute("COMMIT")
                 return None
-            row = connection.execute("SELECT id FROM jobs WHERE status = 'queued' AND (format = 'short' OR scene_plan IS NOT NULL) ORDER BY created_at LIMIT 1").fetchone()
+            row = connection.execute(
+                "SELECT id FROM jobs WHERE status = 'queued' AND "
+                "(format = 'short' OR (format = 'long' AND scene_plan IS NOT NULL AND stage = 'render')) "
+                "ORDER BY created_at LIMIT 1"
+            ).fetchone()
             if not row:
                 connection.execute("COMMIT")
                 return None
-            self._transition(connection, row["id"], actor=actor, kind="claimed", status="generating", stage="render", lease_expires_at=expires)
+            self._transition(
+                connection, row["id"], actor=actor, kind="claimed", status="generating", stage="render",
+                lease_expires_at=expires, lease_owner=owner,
+            )
             connection.execute("COMMIT")
             return UUID(row["id"])
 
-    def automatic_retry(self, job_id: UUID, actor: str, error: str) -> bool:
+    def renew_lease(self, job_id: UUID, lease_owner: str, lease_seconds: int = 300) -> bool:
+        """Extend a generating claim only when the original worker still owns it."""
+        timestamp = now()
+        expires = (datetime.now(UTC) + timedelta(seconds=max(1, lease_seconds))).isoformat()
+        with self.database.connect() as connection:
+            result = connection.execute(
+                "UPDATE jobs SET lease_expires_at=?, updated_at=? "
+                "WHERE id=? AND status='generating' AND lease_owner=? AND lease_expires_at > ?",
+                (expires, timestamp, str(job_id), lease_owner, timestamp),
+            )
+        return bool(result.rowcount)
+
+    @staticmethod
+    def _claim_is_owned(connection: sqlite3.Connection, job_id: UUID, lease_owner: str) -> bool:
+        row = connection.execute(
+            "SELECT 1 FROM jobs WHERE id=? AND status='generating' AND lease_owner=?",
+            (str(job_id), lease_owner),
+        ).fetchone()
+        return row is not None
+
+    def automatic_retry(self, job_id: UUID, actor: str, error: str, *, lease_owner: str | None = None) -> bool:
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute("SELECT retry_count FROM jobs WHERE id = ?", (str(job_id),)).fetchone()
-            if not row or row["retry_count"] >= 1:
+            if not row or row["retry_count"] >= 1 or (lease_owner and not self._claim_is_owned(connection, job_id, lease_owner)):
                 connection.execute("ROLLBACK")
                 return False
             self._transition(connection, job_id, actor=actor, kind="automatic_retry", status="queued", stage="render", comment=error, retry_count=1)
             connection.execute("COMMIT")
         return True
 
-    def interrupt(self, job_id: UUID, actor: str) -> None:
+    def interrupt(self, job_id: UUID, actor: str, *, lease_owner: str | None = None) -> bool:
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            if lease_owner and not self._claim_is_owned(connection, job_id, lease_owner):
+                connection.execute("ROLLBACK")
+                return False
             self._transition(connection, job_id, actor=actor, kind="shutdown_interrupted", status="queued", stage="render")
             connection.execute("COMMIT")
+        return True
 
-    def fail(self, job_id: UUID, actor: str, error: str) -> None:
+    def fail(self, job_id: UUID, actor: str, error: str, *, lease_owner: str | None = None) -> bool:
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            if lease_owner and not self._claim_is_owned(connection, job_id, lease_owner):
+                connection.execute("ROLLBACK")
+                return False
             self._transition(connection, job_id, actor=actor, kind="failed", status="failed", stage="failed", comment=error)
             connection.execute("COMMIT")
+        return True
 
-    def ready_for_review(self, job_id: UUID, actor: str) -> None:
+    def ready_for_review(self, job_id: UUID, actor: str, *, lease_owner: str | None = None) -> bool:
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            if lease_owner and not self._claim_is_owned(connection, job_id, lease_owner):
+                connection.execute("ROLLBACK")
+                return False
             self._transition(connection, job_id, actor=actor, kind="review_ready", status="awaiting_review", stage="review")
             connection.execute("COMMIT")
+        return True
 
-    def scene_started(self, job_id: UUID, attempt: int, scene_index: int, prompt: str, output_name: str) -> None:
+    def scene_started(
+        self, job_id: UUID, attempt: int, scene_index: int, prompt: str, output_name: str, *, lease_owner: str | None = None,
+    ) -> bool:
         timestamp = now()
         with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if lease_owner and not self._claim_is_owned(connection, job_id, lease_owner):
+                connection.execute("ROLLBACK")
+                return False
             connection.execute("INSERT OR IGNORE INTO job_attempt_scenes VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, NULL)", (str(job_id), attempt, scene_index, prompt, output_name, timestamp, timestamp))
             connection.execute("UPDATE job_attempt_scenes SET status='rendering', updated_at=? WHERE job_id=? AND attempt=? AND scene_index=?", (timestamp, str(job_id), attempt, scene_index))
             connection.execute("INSERT INTO job_events (job_id, actor, kind, comment, attempt, created_at) VALUES (?, 'worker', 'scene_started', ?, ?, ?)", (str(job_id), str(scene_index), attempt, timestamp))
+            connection.execute("COMMIT")
+        return True
 
     def completed_scene_names(self, job_id: UUID, attempt: int) -> dict[int, str]:
         with self.database.connect() as connection:
             rows = connection.execute("SELECT scene_index, output_name FROM job_attempt_scenes WHERE job_id=? AND attempt=? AND status='complete' ORDER BY scene_index", (str(job_id), attempt)).fetchall()
         return {row["scene_index"]: row["output_name"] for row in rows}
 
-    def scene_complete(self, job_id: UUID, attempt: int, scene_index: int) -> None:
+    def scene_complete(self, job_id: UUID, attempt: int, scene_index: int, *, lease_owner: str | None = None) -> bool:
         timestamp = now()
         with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if lease_owner and not self._claim_is_owned(connection, job_id, lease_owner):
+                connection.execute("ROLLBACK")
+                return False
             connection.execute("UPDATE job_attempt_scenes SET status='complete', updated_at=?, completed_at=? WHERE job_id=? AND attempt=? AND scene_index=?", (timestamp, timestamp, str(job_id), attempt, scene_index))
             connection.execute("INSERT INTO job_events (job_id, actor, kind, comment, attempt, created_at) VALUES (?, 'worker', 'scene_complete', ?, ?, ?)", (str(job_id), str(scene_index), attempt, timestamp))
+            connection.execute("COMMIT")
+        return True
 
     def record_delivery(self, job_id: UUID, visibility: str, status: str, result: str | None = None) -> None:
         timestamp = now()

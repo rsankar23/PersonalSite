@@ -1,5 +1,6 @@
 from pathlib import Path
 import threading
+import time
 
 from ltx_video_agent.database import Database
 from ltx_video_agent.repositories import JobRepository
@@ -75,6 +76,8 @@ def test_long_job_requires_plan_then_renders_serial_scenes(tmp_path: Path) -> No
 
     assert worker.run_once() is None
     repository.update_scene_plan(job.id, "owner@example.com", '["opening", "middle", "ending"]')
+    assert worker.run_once() is None
+    assert runner.calls == []
     repository.start(job.id, "owner@example.com")
     assert worker.run_once() == job.id
     assert runner.calls == [str(job.id)] * 3
@@ -153,6 +156,39 @@ def test_review_retry_renders_a_new_immutable_attempt(tmp_path: Path) -> None:
     assert [(event.kind, event.attempt) for event in events if event.kind in {"retry", "attempt_started"}] == [
         ("retry", 1), ("attempt_started", 2),
     ]
+
+
+class LeaseBlockingRunner:
+    def __init__(self) -> None:
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def render(self, *, output_path, **_):
+        self.started.set()
+        assert self.release.wait(timeout=5)
+        output_path.write_bytes(b"video")
+        return output_path
+
+
+def test_active_worker_renews_lease_past_expiry(tmp_path: Path) -> None:
+    repository = store(tmp_path)
+    job = repository.create_job("owner@example.com", "prompt", "short")
+    runner = LeaseBlockingRunner()
+    worker = VideoWorker(
+        repository, tmp_path / "media", runner, FakeAssembler(), FakeNotifier(), "https://workspace.example", lease_seconds=1,
+    )
+    thread = threading.Thread(target=worker.run_once)
+    thread.start()
+    assert runner.started.wait(timeout=5)
+
+    time.sleep(1.2)
+    assert repository.claim_next("second-worker", lease_seconds=1, lease_owner="second") is None
+
+    runner.release.set()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert repository.get_job(job.id).status == "awaiting_review"
+    worker.close()
 
 
 class BlockingRunner:

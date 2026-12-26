@@ -26,7 +26,8 @@ class Database:
                   stage TEXT NOT NULL CHECK(stage IN ('intake','scene_plan','render','review','complete','failed')),
                   scene_plan TEXT, retry_count INTEGER NOT NULL DEFAULT 0 CHECK(retry_count BETWEEN 0 AND 1),
                   attempt INTEGER NOT NULL DEFAULT 1 CHECK(attempt >= 1),
-                  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                  lease_expires_at TEXT, lease_owner TEXT
                 );
                 CREATE TABLE IF NOT EXISTS job_events (
                   id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL REFERENCES jobs(id),
@@ -72,6 +73,8 @@ class Database:
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(jobs)")}
             if "lease_expires_at" not in columns:
                 connection.execute("ALTER TABLE jobs ADD COLUMN lease_expires_at TEXT")
+            if "lease_owner" not in columns:
+                connection.execute("ALTER TABLE jobs ADD COLUMN lease_owner TEXT")
             if "attempt" not in columns:
                 connection.execute("ALTER TABLE jobs ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1")
             event_columns = {row["name"] for row in connection.execute("PRAGMA table_info(job_events)")}
