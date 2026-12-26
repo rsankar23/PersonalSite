@@ -47,9 +47,10 @@ def create_app(settings: Settings) -> FastAPI:
     worker_task: asyncio.Task[None] | None = None
 
     async def supervise_worker() -> None:
-        while True:
+        while not worker.stop_requested:
             await asyncio.to_thread(worker.run_once)
-            await asyncio.sleep(0.25)
+            if not worker.stop_requested:
+                await asyncio.sleep(0.25)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -60,11 +61,11 @@ def create_app(settings: Settings) -> FastAPI:
         try:
             yield
         finally:
-            worker_task.cancel()
-            try:
-                await worker_task
-            except asyncio.CancelledError:
-                pass
+            # asyncio cancellation cannot stop a thread that is waiting on an LTX
+            # subprocess. Stop that process first, then await the worker before its
+            # SQLite checkpointer is closed.
+            await asyncio.to_thread(worker.request_stop)
+            await worker_task
             worker.close()
 
     app = FastAPI(

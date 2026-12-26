@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from pathlib import Path
 from uuid import UUID
 
@@ -19,6 +20,10 @@ class RetryableRenderError(RuntimeError):
     """A temporary local render or assembly failure eligible for one retry."""
 
 
+class WorkerStopping(RuntimeError):
+    """Shutdown interrupted active local work after its subprocess was stopped."""
+
+
 class VideoWorker:
     def __init__(
         self, repository: JobRepository, media_root: Path, runner: LtxRunner, assembler: FfmpegAssembler,
@@ -33,9 +38,25 @@ class VideoWorker:
         self.lease_seconds = lease_seconds
         self._checkpoint_connection = sqlite3.connect(repository.database.path, check_same_thread=False)
         self._checkpointer = SqliteSaver(self._checkpoint_connection)
+        self._stop_requested = threading.Event()
+
+    @property
+    def stop_requested(self) -> bool:
+        return self._stop_requested.is_set()
+
+    def request_stop(self) -> None:
+        """Stop a live LTX subprocess before the checkpointer is closed."""
+        self._stop_requested.set()
+        stop = getattr(self.runner, "stop", None)
+        if callable(stop):
+            stop()
 
     def close(self) -> None:
         self._checkpoint_connection.close()
+
+    def _ensure_running(self) -> None:
+        if self.stop_requested:
+            raise WorkerStopping("worker shutdown requested")
 
     def _scene_plan(self, job_id: UUID, raw: str | None, prompt: str, format: str) -> list[str]:
         if format == "short":
@@ -58,50 +79,61 @@ class VideoWorker:
         return references
 
     def _process(self, job_id: UUID) -> None:
+        self._ensure_running()
         job = self.repository.get_job(job_id)
         if not job:
             return
         scenes = self._scene_plan(job_id, job.scene_plan, job.prompt, job.format)
         references = self._references(job.id)
-        job_dir = (self.media_root / str(job.id)).resolve()
+        job_dir = (self.media_root / str(job.id) / f"attempt-{job.attempt:04d}").resolve()
         if not job_dir.is_relative_to(self.media_root):
             raise LtxUnavailableError("invalid job media location")
         output = job_dir / "output.mp4"
 
         def prepare(state: dict[str, object]) -> dict[str, object]:
+            self._ensure_running()
             job_dir.mkdir(parents=True, exist_ok=True)
             return state
 
         def render(state: dict[str, object]) -> dict[str, object]:
+            self._ensure_running()
             index = int(state.get("scene_index", 0))
             scene_output = job_dir / f"scene-{index:03d}.mp4"
-            completed = self.repository.completed_scene_names(job.id)
+            completed = self.repository.completed_scene_names(job.id, job.attempt)
             if completed.get(index) == scene_output.name and scene_output.is_file() and scene_output.stat().st_size:
                 return state
-            self.repository.scene_started(job.id, index, scenes[index], scene_output.name)
+            self.repository.scene_started(job.id, job.attempt, index, scenes[index], scene_output.name)
             try:
                 self.runner.render(
                     job_id=str(job.id), prompt=scenes[index], output_path=scene_output,
                     references=references, scene_index=index,
                 )
             except LtxRenderError as error:
+                if self.stop_requested:
+                    raise WorkerStopping("LTX rendering stopped during shutdown") from error
                 raise RetryableRenderError(str(error)) from error
-            self.repository.scene_complete(job.id, index)
+            self._ensure_running()
+            self.repository.scene_complete(job.id, job.attempt, index)
             return state
 
         def assemble(state: dict[str, object]) -> dict[str, object]:
+            self._ensure_running()
             scene_paths = [job_dir / f"scene-{index:03d}.mp4" for index in range(len(scenes))]
             try:
                 self.assembler.assemble(job_id=str(job.id), scene_paths=scene_paths, output_path=output)
             except FfmpegError as error:
+                if self.stop_requested:
+                    raise WorkerStopping("assembly stopped during shutdown") from error
                 raise RetryableRenderError(str(error)) from error
+            self._ensure_running()
             self.assembler.manual_package(
-                job_id=str(job.id), output_path=output, scene_plan=job.scene_plan,
-                metadata={"job_id": str(job.id), "prompt": job.prompt, "format": job.format}, media_root=self.media_root,
+                job_id=str(job.id), attempt=job.attempt, output_path=output, scene_plan=job.scene_plan,
+                metadata={"job_id": str(job.id), "attempt": job.attempt, "prompt": job.prompt, "format": job.format}, media_root=self.media_root,
             )
             return state
 
         def review(state: dict[str, object]) -> dict[str, object]:
+            self._ensure_running()
             self.repository.ready_for_review(job.id, "worker")
             review_url = f"{self.workspace_url}/workspace/youtube?job={job.id}"
             try:
@@ -114,15 +146,19 @@ class VideoWorker:
         graph = build_production_graph(prepare=prepare, render=render, assemble=assemble, review=review, checkpointer=self._checkpointer)
         graph.invoke(
             {"format": job.format, "scene_count": len(scenes), "scene_index": 0},
-            config={"configurable": {"thread_id": str(job.id)}},
+            config={"configurable": {"thread_id": f"{job.id}:{job.attempt}"}},
         )
 
     def run_once(self) -> UUID | None:
+        if self.stop_requested:
+            return None
         job_id = self.repository.claim_next("worker", self.lease_seconds)
         if not job_id:
             return None
         try:
             self._process(job_id)
+        except WorkerStopping:
+            self.repository.interrupt(job_id, "worker")
         except RetryableRenderError as error:
             if not self.repository.automatic_retry(job_id, "worker", str(error)):
                 self.repository.fail(job_id, "worker", str(error))

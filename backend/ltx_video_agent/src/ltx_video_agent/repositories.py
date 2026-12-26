@@ -55,8 +55,8 @@ class JobRepository:
         )
         cls._record_version(connection, job_id, timestamp)
         connection.execute(
-            "INSERT INTO job_events (job_id, actor, kind, comment, created_at) VALUES (?, ?, ?, ?, ?)",
-            (str(job_id), actor, kind, comment, timestamp),
+            "INSERT INTO job_events (job_id, actor, kind, comment, attempt, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (str(job_id), actor, kind, comment, current["attempt"], timestamp),
         )
 
     def create_job(self, owner_email: str, prompt: str, format: str, job_id: UUID | None = None) -> Job:
@@ -64,12 +64,13 @@ class JobRepository:
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(
-                "INSERT INTO jobs (id, owner_email, prompt, format, status, stage, scene_plan, retry_count, created_at, updated_at, lease_expires_at) VALUES (?, ?, ?, ?, 'queued', 'intake', NULL, 0, ?, ?, NULL)",
+                "INSERT INTO jobs (id, owner_email, prompt, format, status, stage, scene_plan, retry_count, attempt, created_at, updated_at, lease_expires_at) VALUES (?, ?, ?, ?, 'queued', 'intake', NULL, 0, 1, ?, ?, NULL)",
                 (str(job_id), owner_email, prompt, format, timestamp, timestamp),
             )
+            connection.execute("INSERT INTO job_attempts (job_id, attempt, created_at) VALUES (?, 1, ?)", (str(job_id), timestamp))
             self._record_version(connection, job_id, timestamp)
             connection.execute(
-                "INSERT INTO job_events (job_id, actor, kind, comment, created_at) VALUES (?, ?, 'created', NULL, ?)",
+                "INSERT INTO job_events (job_id, actor, kind, comment, attempt, created_at) VALUES (?, ?, 'created', NULL, 1, ?)",
                 (str(job_id), owner_email, timestamp),
             )
             connection.execute("COMMIT")
@@ -93,9 +94,12 @@ class JobRepository:
     def append_event(self, job_id: UUID | str, actor: str, kind: str, comment: str | None = None) -> Event:
         timestamp = now()
         with self.database.connect() as connection:
+            attempt = connection.execute("SELECT attempt FROM jobs WHERE id = ?", (str(job_id),)).fetchone()
+            if not attempt:
+                raise ValueError("job not found")
             cursor = connection.execute(
-                "INSERT INTO job_events (job_id, actor, kind, comment, created_at) VALUES (?, ?, ?, ?, ?)",
-                (str(job_id), actor, kind, comment, timestamp),
+                "INSERT INTO job_events (job_id, actor, kind, comment, attempt, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (str(job_id), actor, kind, comment, attempt["attempt"], timestamp),
             )
             row = connection.execute("SELECT * FROM job_events WHERE id = ?", (cursor.lastrowid,)).fetchone()
         return self._event(row)
@@ -125,27 +129,17 @@ class JobRepository:
                 connection.execute("ROLLBACK")
                 return None
             self._record_version(connection, job_id, timestamp)
-            connection.execute("INSERT INTO job_events (job_id, actor, kind, comment, created_at) VALUES (?, ?, 'scene_plan_updated', NULL, ?)", (str(job_id), actor, timestamp))
+            attempt = connection.execute("SELECT attempt FROM jobs WHERE id = ?", (str(job_id),)).fetchone()["attempt"]
+            connection.execute("INSERT INTO job_events (job_id, actor, kind, comment, attempt, created_at) VALUES (?, ?, 'scene_plan_updated', NULL, ?, ?)", (str(job_id), actor, attempt, timestamp))
             connection.execute("COMMIT")
         return self.get_job(job_id)
 
     def start(self, job_id: UUID, actor: str) -> Job | None:
-        """Start only an initial, planned long-form job.
-
-        Every later requeue must use the comment-gated review retry action so the
-        immutable history explains why a terminal or reviewed job was restarted.
-        """
+        """Start only an initial, planned long-form job."""
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            current = connection.execute(
-                "SELECT format, scene_plan, status FROM jobs WHERE id = ?", (str(job_id),)
-            ).fetchone()
-            if (
-                not current
-                or current["format"] != "long"
-                or not current["scene_plan"]
-                or current["status"] != "queued"
-            ):
+            current = connection.execute("SELECT format, scene_plan, status FROM jobs WHERE id = ?", (str(job_id),)).fetchone()
+            if not current or current["format"] != "long" or not current["scene_plan"] or current["status"] != "queued":
                 connection.execute("ROLLBACK")
                 return None
             self._transition(connection, job_id, actor=actor, kind="started", status="queued", stage="scene_plan")
@@ -172,7 +166,26 @@ class JobRepository:
             status, stage = "queued", "scene_plan" if job.format == "long" else "render"
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            self._transition(connection, job_id, actor=actor, kind=action, status=status, stage=stage, comment=comment)
+            if action == "retry":
+                timestamp = now()
+                current = connection.execute("SELECT attempt FROM jobs WHERE id = ?", (str(job_id),)).fetchone()
+                connection.execute(
+                    "INSERT INTO job_events (job_id, actor, kind, comment, attempt, created_at) VALUES (?, ?, 'retry', ?, ?, ?)",
+                    (str(job_id), actor, comment, current["attempt"], timestamp),
+                )
+                next_attempt = current["attempt"] + 1
+                connection.execute(
+                    "UPDATE jobs SET attempt=?, status=?, stage=?, lease_expires_at=NULL, updated_at=? WHERE id=?",
+                    (next_attempt, status, stage, timestamp, str(job_id)),
+                )
+                connection.execute("INSERT INTO job_attempts (job_id, attempt, created_at) VALUES (?, ?, ?)", (str(job_id), next_attempt, timestamp))
+                self._record_version(connection, job_id, timestamp)
+                connection.execute(
+                    "INSERT INTO job_events (job_id, actor, kind, comment, attempt, created_at) VALUES (?, ?, 'attempt_started', NULL, ?, ?)",
+                    (str(job_id), actor, next_attempt, timestamp),
+                )
+            else:
+                self._transition(connection, job_id, actor=actor, kind=action, status=status, stage=stage, comment=comment)
             connection.execute("COMMIT")
         return self.get_job(job_id)
 
@@ -208,6 +221,12 @@ class JobRepository:
             connection.execute("COMMIT")
         return True
 
+    def interrupt(self, job_id: UUID, actor: str) -> None:
+        with self.database.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self._transition(connection, job_id, actor=actor, kind="shutdown_interrupted", status="queued", stage="render")
+            connection.execute("COMMIT")
+
     def fail(self, job_id: UUID, actor: str, error: str) -> None:
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -220,29 +239,30 @@ class JobRepository:
             self._transition(connection, job_id, actor=actor, kind="review_ready", status="awaiting_review", stage="review")
             connection.execute("COMMIT")
 
-    def scene_started(self, job_id: UUID, scene_index: int, prompt: str, output_name: str) -> None:
+    def scene_started(self, job_id: UUID, attempt: int, scene_index: int, prompt: str, output_name: str) -> None:
         timestamp = now()
         with self.database.connect() as connection:
-            connection.execute("INSERT OR IGNORE INTO job_scenes VALUES (?, ?, ?, ?, 'pending', ?, ?, NULL)", (str(job_id), scene_index, prompt, output_name, timestamp, timestamp))
-            connection.execute("UPDATE job_scenes SET status='rendering', updated_at=? WHERE job_id=? AND scene_index=?", (timestamp, str(job_id), scene_index))
-            connection.execute("INSERT INTO job_events (job_id, actor, kind, comment, created_at) VALUES (?, 'worker', 'scene_started', ?, ?)", (str(job_id), str(scene_index), timestamp))
+            connection.execute("INSERT OR IGNORE INTO job_attempt_scenes VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, NULL)", (str(job_id), attempt, scene_index, prompt, output_name, timestamp, timestamp))
+            connection.execute("UPDATE job_attempt_scenes SET status='rendering', updated_at=? WHERE job_id=? AND attempt=? AND scene_index=?", (timestamp, str(job_id), attempt, scene_index))
+            connection.execute("INSERT INTO job_events (job_id, actor, kind, comment, attempt, created_at) VALUES (?, 'worker', 'scene_started', ?, ?, ?)", (str(job_id), str(scene_index), attempt, timestamp))
 
-    def completed_scene_names(self, job_id: UUID) -> dict[int, str]:
+    def completed_scene_names(self, job_id: UUID, attempt: int) -> dict[int, str]:
         with self.database.connect() as connection:
-            rows = connection.execute("SELECT scene_index, output_name FROM job_scenes WHERE job_id=? AND status='complete' ORDER BY scene_index", (str(job_id),)).fetchall()
+            rows = connection.execute("SELECT scene_index, output_name FROM job_attempt_scenes WHERE job_id=? AND attempt=? AND status='complete' ORDER BY scene_index", (str(job_id), attempt)).fetchall()
         return {row["scene_index"]: row["output_name"] for row in rows}
 
-    def scene_complete(self, job_id: UUID, scene_index: int) -> None:
+    def scene_complete(self, job_id: UUID, attempt: int, scene_index: int) -> None:
         timestamp = now()
         with self.database.connect() as connection:
-            connection.execute("UPDATE job_scenes SET status='complete', updated_at=?, completed_at=? WHERE job_id=? AND scene_index=?", (timestamp, timestamp, str(job_id), scene_index))
-            connection.execute("INSERT INTO job_events (job_id, actor, kind, comment, created_at) VALUES (?, 'worker', 'scene_complete', ?, ?)", (str(job_id), str(scene_index), timestamp))
+            connection.execute("UPDATE job_attempt_scenes SET status='complete', updated_at=?, completed_at=? WHERE job_id=? AND attempt=? AND scene_index=?", (timestamp, timestamp, str(job_id), attempt, scene_index))
+            connection.execute("INSERT INTO job_events (job_id, actor, kind, comment, attempt, created_at) VALUES (?, 'worker', 'scene_complete', ?, ?, ?)", (str(job_id), str(scene_index), attempt, timestamp))
 
     def record_delivery(self, job_id: UUID, visibility: str, status: str, result: str | None = None) -> None:
         timestamp = now()
         with self.database.connect() as connection:
-            connection.execute("INSERT INTO job_deliveries (job_id, visibility, status, result, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)", (str(job_id), visibility, status, result, timestamp, timestamp))
-            connection.execute("INSERT INTO job_events (job_id, actor, kind, comment, created_at) VALUES (?, 'owner', ?, ?, ?)", (str(job_id), f"delivery_{status}", result, timestamp))
+            attempt = connection.execute("SELECT attempt FROM jobs WHERE id = ?", (str(job_id),)).fetchone()["attempt"]
+            connection.execute("INSERT INTO job_deliveries (job_id, attempt, visibility, status, result, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", (str(job_id), attempt, visibility, status, result, timestamp, timestamp))
+            connection.execute("INSERT INTO job_events (job_id, actor, kind, comment, attempt, created_at) VALUES (?, 'owner', ?, ?, ?, ?)", (str(job_id), f"delivery_{status}", result, attempt, timestamp))
 
     def add_asset(self, asset_id: UUID, job_id: UUID, original_name: str, content_type: str, stored_name: str) -> Asset:
         timestamp = now()
@@ -252,9 +272,7 @@ class JobRepository:
 
     def list_assets(self, job_id: UUID | str) -> list[Asset]:
         with self.database.connect() as connection:
-            rows = connection.execute(
-                "SELECT * FROM assets WHERE job_id=? ORDER BY created_at, id", (str(job_id),)
-            ).fetchall()
+            rows = connection.execute("SELECT * FROM assets WHERE job_id=? ORDER BY created_at, id", (str(job_id),)).fetchall()
         return [Asset.model_validate(dict(row)) for row in rows]
 
     def get_asset(self, asset_id: UUID) -> Asset | None:

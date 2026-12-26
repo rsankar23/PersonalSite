@@ -1,7 +1,9 @@
 from pathlib import Path
+import threading
 
 from ltx_video_agent.database import Database
 from ltx_video_agent.repositories import JobRepository
+from ltx_video_agent.runners import LtxRenderError
 from ltx_video_agent.worker import RetryableRenderError, VideoWorker
 
 
@@ -29,8 +31,8 @@ class FakeAssembler:
         output_path.write_bytes(b"assembled")
         return output_path
 
-    def manual_package(self, *, job_id, output_path, scene_plan, metadata, media_root):
-        package = media_root / str(job_id) / "manual-publish"
+    def manual_package(self, *, job_id, attempt=1, output_path, scene_plan, metadata, media_root):
+        package = media_root / str(job_id) / f"attempt-{attempt:04d}" / "manual-publish"
         package.mkdir(parents=True, exist_ok=True)
         (package / "video.mp4").write_bytes(output_path.read_bytes())
         return package
@@ -127,3 +129,91 @@ def test_worker_passes_owned_reference_media_to_renderer(tmp_path: Path) -> None
 
     assert worker.run_once() == job.id
     assert runner.references == [[reference.resolve()]]
+
+
+def test_review_retry_renders_a_new_immutable_attempt(tmp_path: Path) -> None:
+    repository = store(tmp_path)
+    job = repository.create_job("owner@example.com", "prompt", "short")
+    media_root = tmp_path / "media"
+    runner = FakeRunner()
+    worker = VideoWorker(repository, media_root, runner, FakeAssembler(), FakeNotifier(), "https://workspace.example")
+
+    assert worker.run_once() == job.id
+    first_package = media_root / str(job.id) / "attempt-0001" / "manual-publish" / "video.mp4"
+    assert first_package.read_bytes() == b"assembled"
+    retried = repository.review(job.id, "owner@example.com", "retry", "Render a different take.")
+    assert retried and retried.attempt == 2
+
+    assert worker.run_once() == job.id
+    second_package = media_root / str(job.id) / "attempt-0002" / "manual-publish" / "video.mp4"
+    assert len(runner.calls) == 2
+    assert first_package.read_bytes() == b"assembled"
+    assert second_package.read_bytes() == b"assembled"
+    events = repository.list_events(job.id)
+    assert [(event.kind, event.attempt) for event in events if event.kind in {"retry", "attempt_started"}] == [
+        ("retry", 1), ("attempt_started", 2),
+    ]
+
+
+class BlockingRunner:
+    def __init__(self) -> None:
+        self.started = threading.Event()
+        self.stopped = threading.Event()
+
+    def render(self, **_):
+        self.started.set()
+        assert self.stopped.wait(timeout=5)
+        raise LtxRenderError("render terminated for shutdown")
+
+    def stop(self) -> None:
+        self.stopped.set()
+
+
+def test_shutdown_interrupts_active_render_then_a_new_worker_recovers(tmp_path: Path) -> None:
+    repository = store(tmp_path)
+    job = repository.create_job("owner@example.com", "prompt", "short")
+    blocking = BlockingRunner()
+    worker = VideoWorker(repository, tmp_path / "media", blocking, FakeAssembler(), FakeNotifier(), "https://workspace.example")
+    thread = threading.Thread(target=worker.run_once)
+    thread.start()
+    assert blocking.started.wait(timeout=5)
+
+    worker.request_stop()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert repository.get_job(job.id).status == "queued"
+    assert "shutdown_interrupted" in [event.kind for event in repository.list_events(job.id)]
+    worker.close()
+
+    recovery_runner = FakeRunner()
+    recovery = VideoWorker(repository, tmp_path / "media", recovery_runner, FakeAssembler(), FakeNotifier(), "https://workspace.example")
+    assert recovery.run_once() == job.id
+    assert recovery_runner.calls == [str(job.id)]
+    assert repository.get_job(job.id).status == "awaiting_review"
+    recovery.close()
+
+
+def test_app_shutdown_waits_for_active_render_before_closing_worker(tmp_path: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from ltx_video_agent.app import create_app
+    from ltx_video_agent.settings import Settings
+
+    monkeypatch.setattr("ltx_video_agent.app.AccessVerifier", lambda _: object())
+    app = create_app(Settings(
+        allowed_origin="https://workspace.example",
+        access_audience="audience",
+        access_email="owner@example.com",
+        access_jwks_json='{"keys": []}',
+        data_root=tmp_path,
+    ))
+    worker = app.state.worker
+    blocking = BlockingRunner()
+    worker.runner = blocking
+    job = worker.repository.create_job("owner@example.com", "prompt", "short")
+
+    with TestClient(app):
+        assert blocking.started.wait(timeout=5)
+    assert blocking.stopped.is_set()
+    assert worker.stop_requested
+    assert worker.repository.get_job(job.id).status == "queued"

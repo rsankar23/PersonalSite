@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
@@ -30,11 +31,41 @@ class LtxRunner:
         self._run = run or self._subprocess_run
         self._validate = validate or self._validate_video
         self._readiness = readiness
+        self._process_lock = threading.Lock()
+        self._active_process: subprocess.Popen[str] | None = None
 
-    @staticmethod
-    def _subprocess_run(arguments: list[str]) -> int:
-        result = subprocess.run(arguments, check=False, capture_output=True, text=True, timeout=60 * 60)
-        return result.returncode
+    def stop(self) -> None:
+        """Terminate the currently running local LTX process, if any."""
+        with self._process_lock:
+            process = self._active_process
+        if not process or process.poll() is not None:
+            return
+        try:
+            process.terminate()
+            process.wait(timeout=10)
+        except ProcessLookupError:
+            return
+        except subprocess.TimeoutExpired:
+            try:
+                process.kill()
+                process.wait(timeout=10)
+            except ProcessLookupError:
+                return
+
+    def _subprocess_run(self, arguments: list[str]) -> int:
+        process = subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        with self._process_lock:
+            self._active_process = process
+        try:
+            process.communicate(timeout=60 * 60)
+            return process.returncode
+        except subprocess.TimeoutExpired as error:
+            self.stop()
+            raise error
+        finally:
+            with self._process_lock:
+                if self._active_process is process:
+                    self._active_process = None
 
     @staticmethod
     def _validate_video(path: Path) -> bool:

@@ -19,6 +19,7 @@ class Job(BaseModel):
     stage: JobStage
     scene_plan: str | None
     retry_count: int
+    attempt: int = 1
     created_at: datetime
     updated_at: datetime
     lease_expires_at: datetime | None = None
@@ -31,6 +32,7 @@ class Event(BaseModel):
     kind: str
     comment: str | None
     created_at: datetime
+    attempt: int = 1
 
 
 class Asset(BaseModel):

@@ -25,6 +25,7 @@ def test_assembler_uses_argument_lists_and_creates_manual_package(tmp_path: Path
 
     assert commands[0][0] == "ffmpeg"
     assert all(not isinstance(command, str) for command in commands)
+    assert package == tmp_path / "job" / "attempt-0001" / "manual-publish"
     assert (package / "video.mp4").read_bytes() == b"validated video"
     assert (package / "scene-plan.json").read_text() == '["one", "two"]'
     assert (package / "metadata.json").is_file()

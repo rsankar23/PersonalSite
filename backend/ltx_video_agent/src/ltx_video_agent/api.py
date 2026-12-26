@@ -89,7 +89,7 @@ def make_router(
     @router.get("/jobs/{job_id}")
     def get_job(job_id: str, owner: str = Depends(actor)) -> dict[str, object]:
         job = owned_job(job_id, owner)
-        output_path = (settings.media_root / str(job.id) / "output.mp4").resolve()
+        output_path = (settings.media_root / str(job.id) / f"attempt-{job.attempt:04d}" / "output.mp4").resolve()
         output_available = (
             job.status in {"awaiting_review", "approved"}
             and output_path.is_relative_to(settings.media_root.resolve())
@@ -137,7 +137,7 @@ def make_router(
     @router.get("/jobs/{job_id}/output")
     def output(job_id: str, owner: str = Depends(actor)) -> Response:
         job = owned_job(job_id, owner)
-        path = (settings.media_root / str(job.id) / "output.mp4").resolve()
+        path = (settings.media_root / str(job.id) / f"attempt-{job.attempt:04d}" / "output.mp4").resolve()
         if job.status not in {"awaiting_review", "approved"} or not path.is_relative_to(settings.media_root.resolve()) or not path.is_file():
             raise HTTPException(status.HTTP_404_NOT_FOUND, "output not found")
         return FileResponse(path, media_type="video/mp4", filename=f"{job.id}.mp4")
@@ -147,8 +147,8 @@ def make_router(
         job = owned_job(job_id, owner)
         if job.status != "approved":
             raise HTTPException(status.HTTP_409_CONFLICT, "job requires explicit web approval before delivery")
-        output_path = settings.media_root / str(job.id) / "output.mp4"
-        package = settings.media_root / str(job.id) / "manual-publish"
+        output_path = settings.media_root / str(job.id) / f"attempt-{job.attempt:04d}" / "output.mp4"
+        package = settings.media_root / str(job.id) / f"attempt-{job.attempt:04d}" / "manual-publish"
         if not output_path.is_file() or not package.is_dir():
             raise HTTPException(status.HTTP_409_CONFLICT, "validated output and manual-publish package are required")
         if youtube is None:

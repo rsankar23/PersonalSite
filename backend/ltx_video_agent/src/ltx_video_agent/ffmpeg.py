@@ -49,10 +49,10 @@ class FfmpegAssembler:
             raise FfmpegError("ffmpeg did not produce an output file")
         return output_path
 
-    def manual_package(self, *, job_id: str, output_path: Path, scene_plan: str | None, metadata: dict[str, object], media_root: Path) -> Path:
+    def manual_package(self, *, job_id: str, attempt: int = 1, output_path: Path, scene_plan: str | None, metadata: dict[str, object], media_root: Path) -> Path:
         if not output_path.is_file() or output_path.stat().st_size == 0:
             raise FfmpegError("cannot package a missing output")
-        package = media_root / str(job_id) / "manual-publish"
+        package = media_root / str(job_id) / f"attempt-{attempt:04d}" / "manual-publish"
         package.mkdir(parents=True, exist_ok=True)
         video = package / "video.mp4"
         shutil.copy2(output_path, video)

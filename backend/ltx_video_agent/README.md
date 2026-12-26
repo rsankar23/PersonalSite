@@ -20,14 +20,14 @@ Cloudflare Access JWKS is required. Prefer Keychain account `access_jwks_json` i
 
 ## Job workflow and recovery
 
-The worker is supervised in the same loopback service process and starts with the FastAPI lifespan. It safely stops before the process exits. Health reports actual worker supervision and render-prerequisite state; `ready` requires both. The worker uses a LangGraph `StateGraph` with a SQLite checkpointer in the same data root as service state. It claims exactly one queued job transactionally and records every job transition and version before rendering, assembly, notification, or delivery. If authorization, runtime/model, MPS, or disk-reserve prerequisites are absent, it records the durable failed reason rather than invoking the runtime.
+The worker is supervised in the same loopback service process and starts with the FastAPI lifespan. It cooperatively terminates an active local LTX subprocess, durably requeues the interrupted job, and waits for the worker before closing its SQLite checkpointer. Health reports actual worker supervision and render-prerequisite state; `ready` requires both. The worker uses a LangGraph `StateGraph` with a SQLite checkpointer in the same data root as service state. It claims exactly one queued job transactionally and records every job transition and version before rendering, assembly, notification, or delivery. If authorization, runtime/model, MPS, or disk-reserve prerequisites are absent, it records the durable failed reason rather than invoking the runtime.
 
 - A short job renders one clip, validates/assembles it, creates a manual-publish package, and enters `awaiting_review`.
 - A long job remains unclaimable until its owner saves an editable JSON array scene plan and starts it. Scenes render in persisted serial order. A restart resumes completed scene records rather than generating them again.
 - An expired worker lease returns the interrupted job to the queue. A retryable local rendering or assembly failure receives exactly one automatic retry. A second retryable failure is terminal (`failed`) until the owner submits a non-empty comment with a manual retry. The start route only starts an initial planned long-form job; it cannot requeue reviewed, cancelled, or failed work.
-- Denial also requires a non-empty comment. Events and version snapshots are append-only. Status uses named persisted stages, not simulated percentages.
+- Denial also requires a non-empty comment. A commented manual retry creates a new immutable render attempt under `media/<job UUID>/attempt-####/`; prior output and manual-publish packages remain intact. Events, delivery records, and version snapshots carry the attempt they describe. Status uses named persisted stages, not simulated percentages.
 
-The worker only invokes a configured existing runtime path and model path. `LtxRunner` validates output and never fetches artifacts or fabricates a video. `FfmpegAssembler` uses argument lists rather than shell strings, probes assembled output, and writes `media/<job UUID>/manual-publish/` containing `video.mp4`, `scene-plan.json`, `metadata.json`, and `checksums.sha256`.
+The worker only invokes a configured existing runtime path and model path. `LtxRunner` validates output and never fetches artifacts or fabricates a video. `FfmpegAssembler` uses argument lists rather than shell strings, probes assembled output, and writes `media/<job UUID>/attempt-####/manual-publish/` containing `video.mp4`, `scene-plan.json`, `metadata.json`, and `checksums.sha256`.
 
 ## Review, Telegram, and delivery
 
