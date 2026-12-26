@@ -130,16 +130,25 @@ class JobRepository:
         return self.get_job(job_id)
 
     def start(self, job_id: UUID, actor: str) -> Job | None:
-        job = self.get_job(job_id)
-        if not job or (job.format == "long" and not job.scene_plan):
-            return None
+        """Start only an initial, planned long-form job.
+
+        Every later requeue must use the comment-gated review retry action so the
+        immutable history explains why a terminal or reviewed job was restarted.
+        """
         with self.database.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            current = connection.execute("SELECT status FROM jobs WHERE id = ?", (str(job_id),)).fetchone()
-            if not current or current["status"] not in {"queued", "awaiting_review", "failed", "cancelled"}:
+            current = connection.execute(
+                "SELECT format, scene_plan, status FROM jobs WHERE id = ?", (str(job_id),)
+            ).fetchone()
+            if (
+                not current
+                or current["format"] != "long"
+                or not current["scene_plan"]
+                or current["status"] != "queued"
+            ):
                 connection.execute("ROLLBACK")
                 return None
-            self._transition(connection, job_id, actor=actor, kind="started", status="queued", stage="scene_plan" if job.format == "long" else "render")
+            self._transition(connection, job_id, actor=actor, kind="started", status="queued", stage="scene_plan")
             connection.execute("COMMIT")
         return self.get_job(job_id)
 

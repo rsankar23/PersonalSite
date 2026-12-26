@@ -42,3 +42,40 @@ def test_data_paths_stay_under_configured_root(tmp_path: Path) -> None:
     settings = configured(tmp_path)
     assert settings.database_path == tmp_path / "state.sqlite3"
     assert settings.media_root == tmp_path / "media"
+
+
+def test_loads_documented_private_dotenv_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    for name in (
+        "LTX_VIDEO_ALLOWED_ORIGIN",
+        "LTX_VIDEO_ACCESS_AUDIENCE",
+        "LTX_VIDEO_ACCESS_EMAIL",
+        "LTX_VIDEO_ACCESS_JWKS_JSON",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    (tmp_path / ".env").write_text(
+        "\n".join((
+            "LTX_VIDEO_ALLOWED_ORIGIN=https://workspace.example",
+            "LTX_VIDEO_ACCESS_AUDIENCE=test-audience",
+            "LTX_VIDEO_ACCESS_EMAIL=owner@example.com",
+            'LTX_VIDEO_ACCESS_JWKS_JSON={"keys": []}',
+        )),
+        encoding="utf-8",
+    )
+    settings = Settings()
+    assert settings.allowed_origin == "https://workspace.example"
+
+
+def test_telegram_is_disabled_without_explicit_opt_in(tmp_path: Path) -> None:
+    settings = configured(tmp_path, telegram_bot_token="token", telegram_chat_id="chat")
+    assert settings.telegram_enabled is False
+    assert settings.redacted()["telegram_enabled"] is False
+
+
+def test_telegram_requires_destination_and_token_when_enabled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ltx_video_agent.settings.secret_or_environment", lambda *_: None)
+    with pytest.raises(ValidationError, match="Telegram requires"):
+        configured(tmp_path, telegram_enabled=True)
+    settings = configured(tmp_path, telegram_enabled=True, telegram_bot_token="token", telegram_chat_id="chat")
+    assert settings.telegram_bot_token_value == "token"
+    assert settings.telegram_chat_id == "chat"

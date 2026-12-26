@@ -11,7 +11,7 @@ from .secrets import secret_or_environment
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="LTX_VIDEO_", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="LTX_VIDEO_", env_file=".env", extra="ignore")
 
     bind_host: str = "127.0.0.1"
     port: int = Field(default=8790, ge=1, le=65535)
@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     model_path: Path | None = None
     runtime_path: Path | None = None
     ltx_authorized: bool = False
+    telegram_enabled: bool = False
+    telegram_bot_token: SecretStr | None = None
+    telegram_chat_id: str | None = None
 
     @field_validator("bind_host")
     @classmethod
@@ -59,6 +62,15 @@ class Settings(BaseSettings):
         if not raw:
             raise ValueError("Cloudflare Access JWKS is required (Keychain or LTX_VIDEO_ACCESS_JWKS_JSON)")
         object.__setattr__(self, "access_jwks_json", SecretStr(raw))
+
+        if self.telegram_enabled:
+            token = self.telegram_bot_token.get_secret_value() if self.telegram_bot_token else None
+            token = token or secret_or_environment("telegram_bot_token", "LTX_VIDEO_TELEGRAM_BOT_TOKEN")
+            chat_id = self.telegram_chat_id or secret_or_environment("telegram_chat_id", "LTX_VIDEO_TELEGRAM_CHAT_ID")
+            if not token or not chat_id:
+                raise ValueError("Telegram requires a bot token and chat ID when enabled")
+            object.__setattr__(self, "telegram_bot_token", SecretStr(token))
+            object.__setattr__(self, "telegram_chat_id", chat_id)
         return self
 
     @property
@@ -68,6 +80,10 @@ class Settings(BaseSettings):
     @property
     def media_root(self) -> Path:
         return self.data_root / "media"
+
+    @property
+    def telegram_bot_token_value(self) -> str | None:
+        return self.telegram_bot_token.get_secret_value() if self.telegram_bot_token else None
 
     def redacted(self) -> dict[str, object]:
         return {
@@ -83,4 +99,5 @@ class Settings(BaseSettings):
             "model_path": str(self.model_path) if self.model_path else None,
             "runtime_path": str(self.runtime_path) if self.runtime_path else None,
             "ltx_authorized": self.ltx_authorized,
+            "telegram_enabled": self.telegram_enabled,
         }

@@ -24,6 +24,8 @@ The diagnostic does not install, download, authenticate, render, or publish. Mis
 
 ## Required configuration
 
+Copy `backend/ltx_video_agent/.env.example` to `backend/ltx_video_agent/.env`, run `chmod 600 backend/ltx_video_agent/.env`, and keep it untracked. The service loads `.env` from its configured working directory, and the launchd template sets `WorkingDirectory` to the service directory. Environment variables supplied directly by launchd are also supported.
+
 | Variable | Requirement |
 | --- | --- |
 | `LTX_VIDEO_ALLOWED_ORIGIN` | Exact private workspace origin, never `*` |
@@ -34,6 +36,8 @@ The diagnostic does not install, download, authenticate, render, or publish. Mis
 | `LTX_VIDEO_DISK_RESERVE_BYTES` | Free bytes retained before media is accepted |
 | `LTX_VIDEO_MODEL_PATH`, `LTX_VIDEO_RUNTIME_PATH` | Existing local artifacts selected by the owner |
 | `LTX_VIDEO_LTX_AUTHORIZED` | `true` only after the owner has authorized the configured local runtime/model |
+| `LTX_VIDEO_TELEGRAM_ENABLED` | Optional explicit opt-in; `false` by default |
+| `LTX_VIDEO_TELEGRAM_BOT_TOKEN`, `LTX_VIDEO_TELEGRAM_CHAT_ID` | Required only when Telegram is enabled. Prefer Keychain accounts `telegram_bot_token` and `telegram_chat_id` in `com.revathsankar.ltx-video-agent` |
 
 The process refuses all bind hosts except `127.0.0.1`. It validates Access JWT expiry, signature, key id, audience, and exact email for every API, asset, and output request.
 
@@ -41,13 +45,13 @@ The process refuses all bind hosts except `127.0.0.1`. It validates Access JWT e
 
 A short job renders one clip. A long job stays unclaimable until the owner saves an editable JSON array of non-empty scene prompts and starts it. The worker stores each long-form scene checkpoint and renders serially. It assembles only validated scene outputs.
 
-The service supervises its one worker in-process for its full loopback-service lifetime and safely stops it at shutdown. Health reports the live worker and render-readiness state. SQLite has one transactional active claim. A worker lease that expires is recovered to the queue. If authorization, runtime/model, MPS, or disk reserve is unavailable, the claimed job gets a durable failed reason without invoking LTX. The first retryable renderer or FFmpeg failure receives one automatic retry. The second retryable failure is terminal until the owner submits a non-empty comment with a manual retry. Denials also require a comment. Job events and job-version snapshots remain append-only; operators must not alter the SQLite database directly.
+The service supervises its one worker in-process for its full loopback-service lifetime and safely stops it at shutdown. Health reports the live worker and render-readiness state. SQLite has one transactional active claim. A worker lease that expires is recovered to the queue. If authorization, runtime/model, MPS, or disk reserve is unavailable, the claimed job gets a durable failed reason without invoking LTX. The first retryable renderer or FFmpeg failure receives one automatic retry. The second retryable failure is terminal until the owner submits a non-empty comment with a manual retry. The start endpoint only starts the initial planned long-form job and cannot requeue terminal or review-ready work. Denials also require a comment. Job events and job-version snapshots remain append-only; operators must not alter the SQLite database directly.
 
 Every successful render retains `media/<job UUID>/manual-publish/` with `video.mp4`, `scene-plan.json`, `metadata.json`, and `checksums.sha256`. This package is the default delivery path.
 
 ## Review, Telegram, and YouTube delivery
 
-Telegram sends only a completion/review URL. It has no approve, deny, retry, upload, or publish commands.
+Telegram sends only a completion/review URL. It remains disabled unless the owner explicitly sets `LTX_VIDEO_TELEGRAM_ENABLED=true` and provides a bot token plus destination chat ID in Keychain (preferred) or private service configuration. It has no approve, deny, retry, upload, or publish commands.
 
 The owner reviews in the authenticated web workspace. `POST /v1/jobs/<id>/deliver` works only after an explicit web approval and accepts only `private` or `unlisted`. It records durable attempted/result events. Without an owner-configured OAuth client, leave the video in its manual-publish package. The owner must complete YouTube OAuth setup independently and store any token only in Keychain/environment configuration. This repository does not initiate browser login, upload, or publish during normal development or test runs.
 

@@ -27,6 +27,11 @@ def create_app(settings: Settings) -> FastAPI:
     repository = JobRepository(database)
     limiter = RateLimiter(settings.rate_limit_per_minute)
     readiness = lambda: evaluate_render_readiness(settings)
+    notifier = TelegramNotifier.from_configuration(
+        enabled=settings.telegram_enabled,
+        bot_token=settings.telegram_bot_token_value,
+        chat_id=settings.telegram_chat_id,
+    )
     worker = VideoWorker(
         repository,
         settings.media_root,
