@@ -8,6 +8,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
+import 'video_production_http_client.dart';
+
 import 'video_production.dart';
 
 const String kLtxVideoAgentUrl = String.fromEnvironment('LTX_VIDEO_AGENT_URL');
@@ -29,7 +31,7 @@ class HttpVideoProductionClient implements VideoProductionService {
     http.Client? httpClient,
     VideoRequestSender? requestSender,
   }) : _base = _normalise(baseUrl ?? kLtxVideoAgentUrl),
-       _http = httpClient ?? http.Client(),
+       _http = httpClient ?? createCredentialedHttpClient(),
        _requestSender = requestSender;
 
   static const _timeout = Duration(seconds: 15);
@@ -98,7 +100,10 @@ class HttpVideoProductionClient implements VideoProductionService {
       return VideoJobDetail(
         job: job,
         assets: assets
-            .map((value) => VideoAsset.fromJson((value as Map).cast<String, dynamic>()))
+            .map(
+              (value) =>
+                  VideoAsset.fromJson((value as Map).cast<String, dynamic>()),
+            )
             .toList(),
         outputAvailable: outputAvailable,
       );
@@ -112,7 +117,10 @@ class HttpVideoProductionClient implements VideoProductionService {
 
   @override
   Future<List<VideoJobEvent>> history(String id) async {
-    final body = await _object('GET', '/v1/jobs/${Uri.encodeComponent(id)}/history');
+    final body = await _object(
+      'GET',
+      '/v1/jobs/${Uri.encodeComponent(id)}/history',
+    );
     final events = body['events'];
     if (events is! List) {
       throw const VideoProductionException(
@@ -122,7 +130,10 @@ class HttpVideoProductionClient implements VideoProductionService {
     }
     try {
       return events
-          .map((value) => VideoJobEvent.fromJson((value as Map).cast<String, dynamic>()))
+          .map(
+            (value) =>
+                VideoJobEvent.fromJson((value as Map).cast<String, dynamic>()),
+          )
           .toList();
     } catch (_) {
       throw const VideoProductionException(
@@ -133,7 +144,8 @@ class HttpVideoProductionClient implements VideoProductionService {
   }
 
   @override
-  Uri outputUri(String id) => _uri('/v1/jobs/${Uri.encodeComponent(id)}/output');
+  Uri outputUri(String id) =>
+      _uri('/v1/jobs/${Uri.encodeComponent(id)}/output');
 
   @override
   Uri assetUri(String id) => _uri('/v1/assets/${Uri.encodeComponent(id)}');

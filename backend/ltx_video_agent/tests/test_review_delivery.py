@@ -74,3 +74,59 @@ def test_youtube_requires_explicit_approval_and_safe_visibility(tmp_path: Path) 
 def test_youtube_without_config_keeps_manual_package(tmp_path: Path) -> None:
     with pytest.raises(YouTubeNotConfiguredError):
         YouTubeGateway.from_configuration(None)
+
+
+def test_app_wires_enabled_telegram_to_worker_with_only_review_url(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from ltx_video_agent.app import create_app
+    from ltx_video_agent.settings import Settings
+
+    messages: list[str] = []
+    notifier = TelegramNotifier(send=messages.append)
+    monkeypatch.setattr(
+        TelegramNotifier,
+        "from_configuration",
+        classmethod(lambda cls, **_: notifier),
+    )
+    monkeypatch.setattr("ltx_video_agent.app.AccessVerifier", lambda _: object())
+
+    class FakeRunner:
+        def render(self, *, output_path: Path, **_) -> Path:
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_bytes(b"video")
+            return output_path
+
+    class FakeAssembler:
+        def assemble(self, *, output_path: Path, **_) -> Path:
+            output_path.write_bytes(b"assembled")
+            return output_path
+
+        def manual_package(self, *, job_id: str, media_root: Path, **_) -> Path:
+            package = media_root / job_id / "manual-publish"
+            package.mkdir(parents=True, exist_ok=True)
+            return package
+
+    app = create_app(Settings(
+        allowed_origin="https://workspace.example",
+        access_audience="audience",
+        access_email="owner@example.com",
+        access_jwks_json='{"keys": []}',
+        data_root=tmp_path,
+        telegram_enabled=True,
+        telegram_bot_token="token",
+        telegram_chat_id="chat",
+    ))
+    worker = app.state.worker
+    worker.runner = FakeRunner()
+    worker.assembler = FakeAssembler()
+    job = worker.repository.create_job("owner@example.com", "prompt", "short")
+    try:
+        assert worker.run_once() == job.id
+    finally:
+        worker.close()
+
+    assert messages == [
+        f"Video job {job.id} is ready for review: "
+        f"https://workspace.example/workspace/youtube?job={job.id}",
+    ]

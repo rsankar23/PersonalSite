@@ -41,7 +41,7 @@ def create_app(settings: Settings) -> FastAPI:
             readiness=lambda: readiness().limitations,
         ),
         FfmpegAssembler(),
-        TelegramNotifier(),
+        notifier,
         settings.allowed_origin,
     )
     worker_task: asyncio.Task[None] | None = None
@@ -75,6 +75,7 @@ def create_app(settings: Settings) -> FastAPI:
         openapi_url=None,
         lifespan=lifespan,
     )
+    app.state.worker = worker
 
     def service_health() -> dict[str, object]:
         render = readiness()
@@ -123,6 +124,7 @@ def create_app(settings: Settings) -> FastAPI:
             response.headers["Access-Control-Allow-Origin"] = settings.allowed_origin
             response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, OPTIONS"
             response.headers["Access-Control-Allow-Headers"] = "Content-Type, Cf-Access-Jwt-Assertion"
+            response.headers["Access-Control-Allow-Credentials"] = "true"
             response.headers["Vary"] = "Origin"
         return response
 

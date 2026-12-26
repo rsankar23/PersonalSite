@@ -32,12 +32,16 @@ def test_rejects_unauthenticated_api_and_asset_requests(tmp_path: Path) -> None:
     assert client.get("/v1/assets/not-an-id").status_code == 401
 
 
-def test_only_approved_origin_gets_cors_response(tmp_path: Path) -> None:
+def test_only_approved_origin_can_use_credentialed_cors(tmp_path: Path) -> None:
     client, headers = app_and_token(tmp_path)
     allowed = client.get("/v1/health", headers={**headers, "Origin": "http://localhost:8080"})
+    preflight = client.options("/v1/health", headers={"Origin": "http://localhost:8080"})
     denied = client.get("/v1/health", headers={**headers, "Origin": "https://evil.example"})
     assert allowed.headers["access-control-allow-origin"] == "http://localhost:8080"
+    assert allowed.headers["access-control-allow-credentials"] == "true"
+    assert preflight.headers["access-control-allow-credentials"] == "true"
     assert "access-control-allow-origin" not in denied.headers
+    assert "access-control-allow-credentials" not in denied.headers
 
 
 def test_body_and_rate_limits_and_uuid_paths(tmp_path: Path) -> None:
